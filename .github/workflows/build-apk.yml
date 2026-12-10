@@ -12,8 +12,11 @@ on:
       - "index.html"
       - "styles.css"
       - "manifest.webmanifest"
+      - "sw.js"
       - "capacitor.config.json"
       - "package.json"
+      - "package-lock.json"
+      - "test/**"
       - ".github/workflows/build-apk.yml"
 
 permissions:
@@ -45,10 +48,12 @@ jobs:
           java-version: 21
 
       - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
       - name: Instalar dependencias
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Ejecutar pruebas
         run: npm test

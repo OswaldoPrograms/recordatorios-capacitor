@@ -1,7 +1,7 @@
 export const PRIORITIES = { high: 0, medium: 1, low: 2 };
 
 export function localDateKey(date = new Date()) {
-  const year = date.getFullYear();
+  const year = String(date.getFullYear()).padStart(4, '0');
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
@@ -11,12 +11,26 @@ export function toDateTime(reminder) {
   return new Date(`${reminder.date}T${reminder.time}:00`);
 }
 
-export function validateReminder(reminder, now = new Date()) {
-  if (!reminder.title?.trim()) return 'Escribe un título.';
-  if (!reminder.date || !reminder.time) return 'Selecciona fecha y hora.';
+export function isCalendarDate(value) {
+  if (typeof value !== 'string' || !/^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)) return false;
+  const parsed = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(+parsed) && parsed.toISOString().slice(0,10) === value;
+}
+
+export function validateReminder(reminder, now = new Date(), { previous } = {}) {
+  if (typeof reminder.title !== 'string' || !reminder.title.trim()) return 'Escribe un título.';
+  if (!reminder.date) return 'Selecciona una fecha.';
+  if (!isCalendarDate(reminder.date)) return 'La fecha no es válida.';
+  if (!reminder.time) return 'Selecciona una hora.';
+  if (typeof reminder.time !== 'string' || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(reminder.time)) return 'La hora no es válida.';
   const due = toDateTime(reminder);
-  if (Number.isNaN(due.getTime())) return 'La fecha no es válida.';
-  if (!reminder.id && due.getTime() < now.getTime() - 60000) return 'Elige una fecha futura.';
+  if (!Number.isFinite(+due) || localDateKey(due) !== reminder.date ||
+    due.getHours() !== Number(reminder.time.slice(0,2)) || due.getMinutes() !== Number(reminder.time.slice(3))) {
+    return 'Esa hora no existe en la zona horaria de la agenda.';
+  }
+  if ((!previous || previous.date !== reminder.date || previous.time !== reminder.time) && due <= now) {
+    return 'Elige una fecha y hora futuras.';
+  }
   return '';
 }
 
@@ -30,7 +44,7 @@ export function nextOccurrence(reminder) {
   }
   if (reminder.repeat === 'custom_days') {
     const days = (reminder.repeatDays || []).map(Number);
-    do date.setDate(date.getDate() + 1); while (!days.includes(date.getDay()));
+    for(let step=0;step<7;step++){date.setDate(date.getDate()+1);if(days.includes(date.getDay()))break;}
   }
   if (reminder.repeat === 'interval') {
     const amount = Math.max(1, Number(reminder.repeatInterval || 1));
@@ -48,6 +62,7 @@ export function filterReminders(items, filter, query = '', today = localDateKey(
     const stateMatches = filter === 'all' ||
       (filter === 'pending' && !item.completed) ||
       (filter === 'done' && item.completed) ||
+      (filter === 'overdue' && !item.completed && isCalendarDate(item.date) && item.date < today) ||
       (filter === 'today' && !item.completed && item.date === today);
     return textMatches && stateMatches;
   }).sort((a, b) => {

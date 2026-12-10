@@ -36,6 +36,9 @@ try {
   }
   if (!manifest.includes('.AlarmService')) manifest = manifest.replace('</application>', `${components}\n    </application>`);
   if (!manifest.includes('.fileprovider')) manifest = manifest.replace('</application>', `        <provider android:name="androidx.core.content.FileProvider" android:authorities="\${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" /></provider>\n    </application>`);
+  manifest = manifest.replace(/(<application\b[^>]*>)/, (_, opening) => opening
+    .replace(/\bandroid:icon="[^"]*"/, 'android:icon="@mipmap/luna_launcher"')
+    .replace(/\bandroid:roundIcon="[^"]*"/, 'android:roundIcon="@mipmap/luna_launcher"'));
   await writeFile(manifestPath, manifest);
 
   await mkdir(javaPath, { recursive: true });
@@ -43,6 +46,7 @@ try {
     await cp(`native/android/${file}`, `${javaPath}/${file}`);
   await mkdir('android/app/src/main/res/xml', { recursive: true });
   await cp('native/android/file_paths.xml', 'android/app/src/main/res/xml/file_paths.xml');
+  await cp('native/android/res', 'android/app/src/main/res', { recursive: true });
 
   let activity = await readFile(mainActivityPath, 'utf8');
   if (!activity.includes('registerPlugin(AlarmPlugin.class)')) {
@@ -68,7 +72,7 @@ try {
     gradle = gradle.replace('dependencies {', "dependencies {\n    implementation 'androidx.biometric:biometric:1.1.0'");
     await writeFile(gradlePath, gradle);
   }
-  console.log('Alarma nativa de Android configurada.');
+  console.log('Alarmas e icono de Luna configurados en Android.');
 } catch (error) {
   console.error('No se pudo configurar Android:', error.message);
   console.error('Primero genera Android con: npm run cap:add:android');

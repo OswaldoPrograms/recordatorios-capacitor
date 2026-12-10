@@ -16,10 +16,10 @@ export function enrichPerson(person) {
   return normalized;
 }
 
-export function findPeople(people, query='') {
+export function findPeople(people, query='', { allowEmpty = true } = {}) {
   const ignored=new Set(['a','al','de','del','el','ella','la','las','los','mi','mis','numero','número','persona','telefono','teléfono','un','una','y']);
   const terms=fold(query).split(/\s+/).filter(term=>term&&!ignored.has(term));
-  if(!terms.length)return people;
+  if(!terms.length)return allowEmpty ? people : [];
   return people.filter(person=>{
     const searchable=personSearchTags(person).join(' ');
     return terms.every(term=>searchable.includes(term));
