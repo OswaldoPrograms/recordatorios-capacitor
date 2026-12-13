@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.22)
 project(luna_voice LANGUAGES C CXX)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# GitHub Actions distributes a debug APK; keep the speech engine optimized
+# there too, without changing Java debuggability.
+add_compile_options("$<$<CONFIG:Debug>:-O2>" "$<$<CONFIG:Debug>:-g0>")
+set_property(GLOBAL PROPERTY JOB_POOLS voice_compile=2)
+set(CMAKE_JOB_POOL_COMPILE voice_compile)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
