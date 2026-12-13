@@ -50,7 +50,7 @@ jobs:
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools'
+          packages: 'platform-tools ndk;28.2.13676358 cmake;3.22.1'
 
       - name: Instalar dependencias
         run: npm ci --no-audit --no-fund

@@ -1,8 +1,13 @@
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 
 const manifestPath = 'android/app/src/main/AndroidManifest.xml';
 const javaPath = 'android/app/src/main/java/com/oswaldo/recordatorios';
 const mainActivityPath = `${javaPath}/MainActivity.java`;
+const whisperCommit = '2eeeba56e9edd762b4b38467bab96c2517163158'; // whisper.cpp v1.8.3
+const cppPath = 'android/app/src/main/cpp';
+const whisperPath = `${cppPath}/whisper.cpp`;
+const voiceAssets = 'android/app/src/main/assets/luna-voice';
 const permissions = [
   '<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />',
   '<uses-permission android:name="android.permission.USE_EXACT_ALARM" />',
@@ -42,7 +47,7 @@ try {
   await writeFile(manifestPath, manifest);
 
   await mkdir(javaPath, { recursive: true });
-  for (const file of ['AlarmPlugin.java','AlarmScheduler.java','AlarmReceiver.java','AlarmActionReceiver.java','AlarmService.java','AlarmActivity.java','BootReceiver.java','BackupStoragePlugin.java','SecureVaultPlugin.java','MicrophonePermissionPlugin.java'])
+  for (const file of ['AlarmPlugin.java','AlarmScheduler.java','AlarmReceiver.java','AlarmActionReceiver.java','AlarmService.java','AlarmActivity.java','BootReceiver.java','BackupStoragePlugin.java','SecureVaultPlugin.java','MicrophonePermissionPlugin.java','LocalVoicePlugin.java'])
     await cp(`native/android/${file}`, `${javaPath}/${file}`);
   await mkdir('android/app/src/main/res/xml', { recursive: true });
   await cp('native/android/file_paths.xml', 'android/app/src/main/res/xml/file_paths.xml');
@@ -66,13 +71,42 @@ try {
     activity = activity.replace('registerPlugin(SecureVaultPlugin.class);', 'registerPlugin(SecureVaultPlugin.class);\n        registerPlugin(MicrophonePermissionPlugin.class);');
     await writeFile(mainActivityPath, activity);
   }
+  if (!activity.includes('registerPlugin(LocalVoicePlugin.class)')) {
+    activity = activity.replace('registerPlugin(MicrophonePermissionPlugin.class);', 'registerPlugin(MicrophonePermissionPlugin.class);\n        registerPlugin(LocalVoicePlugin.class);');
+    await writeFile(mainActivityPath, activity);
+  }
   const gradlePath = 'android/app/build.gradle';
   let gradle = await readFile(gradlePath, 'utf8');
   if (!gradle.includes('androidx.biometric:biometric')) {
     gradle = gradle.replace('dependencies {', "dependencies {\n    implementation 'androidx.biometric:biometric:1.1.0'");
-    await writeFile(gradlePath, gradle);
   }
-  console.log('Alarmas e icono de Luna configurados en Android.');
+  if (!gradle.includes('luna_voice_native')) {
+    gradle = gradle.replace('android {', `android {
+    // luna_voice_native
+    ndkVersion "28.2.13676358"
+    externalNativeBuild { cmake { path file("src/main/cpp/CMakeLists.txt"); version "3.22.1" } }
+    defaultConfig {
+        // Only build this engine for 64-bit. Other app libraries can still serve older devices.
+        externalNativeBuild { cmake { abiFilters "arm64-v8a", "x86_64" } }
+    }`);
+  }
+  await writeFile(gradlePath, gradle);
+  await mkdir(cppPath, { recursive: true });
+  await mkdir(voiceAssets, { recursive: true });
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+  let current;
+  try { await readFile(`${whisperPath}/.git/HEAD`); current = git('-C', whisperPath, 'rev-parse', 'HEAD'); }
+  catch { /* not installed */ }
+  if (current !== whisperCommit) {
+    await mkdir(whisperPath, { recursive: true });
+    git('-C', whisperPath, 'init', '-q');
+    git('-C', whisperPath, 'fetch', '--depth', '1', 'https://github.com/ggml-org/whisper.cpp.git', whisperCommit);
+    git('-C', whisperPath, 'checkout', '--detach', whisperCommit);
+  }
+  for (const file of ['CMakeLists.txt', 'luna_voice.cpp']) await cp(`native/android/cpp/${file}`, `${cppPath}/${file}`);
+  await cp(`${whisperPath}/LICENSE`, `${voiceAssets}/WHISPER-CPP-LICENSE.txt`);
+  for (const file of ['OPENAI-WHISPER-LICENSE.txt', 'benchmark-es.pcm']) await cp(`native/android/cpp/${file}`, `${voiceAssets}/${file}`);
+  console.log('Alarmas, icono y transcriptor local de Luna configurados en Android.');
 } catch (error) {
   console.error('No se pudo configurar Android:', error.message);
   console.error('Primero genera Android con: npm run cap:add:android');

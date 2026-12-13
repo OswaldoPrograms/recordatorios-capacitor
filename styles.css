@@ -306,3 +306,16 @@ dialog::backdrop { background:#1b122b91; }
 :root.dark .message.assistant { border:1px solid var(--border); }
 :root.dark .lock-icon { background:var(--solid); color:var(--solid-ink); }
 :root.dark dialog::backdrop { background:#000b; }
+
+.voice-local { display:grid; gap:10px; margin-bottom:18px; padding-bottom:14px; border-bottom:1px solid var(--border); }
+.voice-local label,.voice-local p { margin:0; }
+.voice-local p,.voice-model small { color:var(--muted); font-size:.78rem; }
+.voice-local p:empty { display:none; }
+.voice-local > button { justify-self:start; }
+.voice-models { display:grid; gap:8px; }
+.voice-model { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; padding:10px; border:1px solid var(--border); border-radius:var(--r-field); }
+.voice-model small { display:block; }
+.voice-model small:empty { display:none; }
+.voice-model button { font-size:.78rem; padding:8px 10px; }
+.voice-model progress { grid-column:1/-1; width:100%; accent-color:var(--primary); }
+.voice-local [hidden] { display:none!important; }

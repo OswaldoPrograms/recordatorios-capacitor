@@ -25,6 +25,7 @@ export function createWebStorage(keys, local = globalThis.localStorage) {
         chat: safeParse(local.getItem(keys.chat), []),
         ai: safeParse(local.getItem(keys.ai), {}),
         preferences: safeParse(local.getItem(keys.preferences), { defaultPriority: 'medium', defaultReminderMinutes: 0, customMemory: '' }),
+        voiceBenchmarks: keys.voiceBenchmarks ? safeParse(local.getItem(keys.voiceBenchmarks), {}) : {},
         theme: local.getItem('recordatorios.theme') || 'light'
       };
     },
@@ -138,6 +139,7 @@ export async function createAppStorage(keys, environment = globalThis) {
         chat: await queryRows(plugin, TABLES.chat),
         ai: await getSetting(plugin, 'ai', {}),
         preferences: await getSetting(plugin, 'preferences', { defaultPriority: 'medium', defaultReminderMinutes: 0, customMemory: '' }),
+        voiceBenchmarks: await getSetting(plugin, 'voiceBenchmarks', {}),
         theme: await getSetting(plugin, 'theme', 'light')
       };
     },
