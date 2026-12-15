@@ -252,6 +252,24 @@ test('«al rato»: una hora que ya pasó no avanza sola al día siguiente',async
   assert.equal(app.state.tasks.length,0);
 });
 
+test('el lunes de la siguiente semana: propone las dos horas y solo guarda después de confirmar',async()=>{
+  const app=harness([]), when='2098-12-15T19:25:00-06:00', zone='America/Mexico_City';
+  const send=phrase=>app.sendLocal(phrase,when,undefined,zone);
+  const reply=await send('Recuérdame llamar a mi mamá, el lunes de la siguiente semana a las 8');
+  assert.match(reply,/08:00.*20:00/);
+  const draft=app.state.chat.at(-1).agendaDraft;
+  assert.equal(draft.args.title,'llamar a mi mamá');
+  assert.equal(draft.args.date,'2098-12-22');
+  assert.equal(draft.missingField,'time');
+  assert.equal(app.state.tasks.length,0);
+  assert.match(await send('De la noche'),/Guardamos/);
+  assert.equal(app.state.tasks.length,0);
+  assert.match(await send('Guardar'),/Agendé.*llamar a mi mamá.*20:00/);
+  assert.equal(app.state.tasks[0].date,'2098-12-22');
+  assert.equal(app.state.tasks[0].time,'20:00');
+  assert.equal(app.requests.length,0);
+});
+
 test('un sí aclara «mi ama» tras restaurar el chat y no guarda hasta la orden final',async()=>{
   const app=harness([]);
   app.state.people.push({id:'madre',name:'Lucía',relationship:'madre'});

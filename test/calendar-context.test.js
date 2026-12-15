@@ -81,6 +81,22 @@ test('los periodos abarcan lunes a domingo y pasan de diciembre a enero',()=>{
   assert.deepEqual(plan('¿Qué tenía la semana pasada?').args,{dateFrom:'2026-12-07',dateTo:'2026-12-13',status:'all'});
   assert.deepEqual(plan('¿Qué pendientes tengo el próximo mes?').args,{dateFrom:'2027-01-01',dateTo:'2027-01-31',status:'pending'});
   assert.deepEqual(plan('¿Qué tengo la próxima semana?').args,{dateFrom:'2026-12-21',dateTo:'2026-12-27',status:'all'});
+  assert.deepEqual(plan('¿Qué tengo la siguiente semana?').args,{dateFrom:'2026-12-21',dateTo:'2026-12-27',status:'all'});
+});
+
+test('acepta las formas de decir la semana siguiente sin cambiar el día ni adivinar la hora',()=>{
+  for(const week of ['la siguiente semana','la semana siguiente','la semana que viene','la próxima semana']){
+    const phrase=`Recuérdame llamar a mi mamá, el lunes de ${week} a las 8`;
+    const event=plan(phrase);
+    assert.equal(event?.kind,'action',phrase);
+    assert.deepEqual(event.args,{title:'llamar a mi mamá',date:'2026-12-21',aclarar:'time'},phrase);
+    assert.deepEqual(event.times,['08:00','20:00'],phrase);
+  }
+  const thursday=new Date(2026,11,31,19);
+  assert.equal(plan('¿Qué tengo el lunes de la siguiente semana?',{reference:thursday}).args.dateFrom,'2027-01-04');
+  assert.equal(plan('Recuérdame llamar a mi mamá el lunes de la siguiente semana',{reference:thursday}).args.date,'2027-01-04');
+  assert.equal(plan('Recuérdame llamar a mi mamá, el lunes de la siguiente semana a las 8 de la noche').args.time,'20:00');
+  assert.notEqual(plan('No me recuerdes llamar a mi mamá, el lunes de la siguiente semana a las 8')?.kind,'action');
 });
 
 test('los nombres y números de un título no se convierten en fechas por accidente',()=>{

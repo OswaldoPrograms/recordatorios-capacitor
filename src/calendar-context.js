@@ -8,10 +8,12 @@ const clock=d=>`${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const fold=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 const relativeDays={anteayer:-2,'antes de ayer':-2,ayer:-1,hoy:0,manana:1,'pasado manana':2};
 const daysSource=weekdays.map(fold).join('|');
+const nextWeek='(?:la )?(?:(?:proxima|siguiente) semana|semana (?:siguiente|que viene))';
+const weekdaySuffix='(?:que viene|pasado|de '+nextWeek+')';
 const monthsSource=[...monthNames,'setiembre'].join('|');
 const relativeMonth='(?:este mes|(?:el )?mes (?:que viene|pasado|proximo)|(?:el )?proximo mes|(?:el )?mes siguiente)';
 const explicitDay=`(?:el (?:dia )?|dia )?\\d{1,2}(?:(?: de | del )(?:${relativeMonth}|${monthsSource})(?: (?:de |del )?\\d{4})?)?`;
-const dayPattern=`(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/.]\\d{1,2}(?:[/.]\\d{2,4})?|${explicitDay}|(?:el )?ultimo dia (?:de este mes|del mes (?:pasado|siguiente)|del proximo mes)|(?:antes de ayer|anteayer|ayer|hoy|pasado manana|manana)|(?:el |este |al |el proximo |proximo |el pasado |pasado )?(?:${daysSource})(?: que viene| pasado| de la proxima semana)?|(?:en|dentro de|hace) \\d{1,3} (?:dias?|semanas?))`;
+const dayPattern=`(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/.]\\d{1,2}(?:[/.]\\d{2,4})?|${explicitDay}|(?:el )?ultimo dia (?:de este mes|del mes (?:pasado|siguiente)|del proximo mes)|(?:antes de ayer|anteayer|ayer|hoy|pasado manana|manana)|(?:el |este |al |el proximo |proximo |el pasado |pasado )?(?:${daysSource})(?: ${weekdaySuffix})?|(?:en|dentro de|hace) \\d{1,3} (?:dias?|semanas?))`;
 const timeWords=['cero','una','dos','tres','cuatro','cinco','seis','siete','ocho','nueve','diez','once','doce'];
 const timeTail=new RegExp(`(?:^|\\s)((?:a las? )?(?:\\d{1,2}|${timeWords.join('|')}|uno)(?::\\d{2})?(?:\\s*(?:[ap]\\.?\\s*m\\.?|de la (?:manana|tarde|noche|madrugada)))?|(?:al |a )?(?:mediodia|medianoche))$`);
 const dateTail=new RegExp(`(?:^|\\s)(?:para )?(${dayPattern})$`);
@@ -65,7 +67,7 @@ export function resolveCalendarDate(text,reference,{read=false}={}){
     const named=input.match(new RegExp(`^(?:el (?:dia )?|dia )?(\\d{1,2}) de (${monthsSource})(?: (?:de |del )?(\\d{4}))?$`));
     const month=input.match(new RegExp(`^(?:el (?:dia )?|dia )?(\\d{1,2}) (?:de |del )(${relativeMonth})$`));
     const partial=input.match(/^(?:el (?:dia )?|dia )?(\d{1,2})$/);
-    const weekday=input.match(new RegExp(`^(?:(el|este|al|el proximo|proximo|el pasado|pasado) )?(${daysSource})(?: (que viene|pasado|de la proxima semana))?$`));
+    const weekday=input.match(new RegExp(`^(?:(el|este|al|el proximo|proximo|el pasado|pasado) )?(${daysSource})(?: (${weekdaySuffix}))?$`));
     if(numeric || named){
       const [,d,m,year]=numeric??named;
       if(year && year.length!==4)return {issue:'year'};
@@ -82,7 +84,7 @@ export function resolveCalendarDate(text,reference,{read=false}={}){
       const day=weekdays.map(fold).indexOf(weekday[2]), current=reference.getDay();
       const forward=(day-current+7)%7, backward=(current-day+7)%7;
       if(/pasado/.test(`${weekday[1]} ${weekday[3]}`))date=addDay(reference,-(backward||7));
-      else if(weekday[3]==='de la proxima semana')date=addDay(reference,7-(current+6)%7+(day+6)%7);
+      else if(weekday[3]?.startsWith('de '))date=addDay(reference,7-(current+6)%7+(day+6)%7);
       else if(/proximo|viene/.test(`${weekday[1]} ${weekday[3]}`))date=addDay(reference,forward||7);
       else if(forward===0){date=today;option=addDay(reference,7);ambiguous=true;}
       else date=addDay(reference,forward);
@@ -134,7 +136,7 @@ export function planCalendarTurn(raw,value,{draft,reference}){
   const start=(read||command||edit)?.[0].length??0;
   let body=value.slice(start), timeResult, daypart;
   if(read){
-    const period=body.trim().match(/^(?:(?:la|el) )?(?:esta semana|semana (?:pasada|que viene|siguiente)|proxima semana|este mes|mes (?:pasado|que viene|siguiente)|proximo mes)$/);
+    const period=body.trim().match(new RegExp(`^(?:(?:la|el) )?(?:esta semana|semana pasada|${nextWeek}|este mes|mes (?:pasado|que viene|siguiente)|proximo mes)$`));
     if(period){
       const offset=monthOffset(period[0]);
       const range=period[0].includes('semana')?weekRange(addDay(reference,offset*7)):{start:monthDate(reference,offset,1),end:monthDate(reference,offset)};
@@ -168,7 +170,7 @@ export function planCalendarTurn(raw,value,{draft,reference}){
   if((command||edit)&&/^\d{1,2}$/.test(input))return null;
   if(command&&leading&&/^(?:el (?:dia )?|dia )?\d{1,2}$/.test(input)&&/^(?:de|del)\b/.test(preceding))return null;
   // Let the existing parser retain its handling of simple relative phrases and person mentions.
-  if(!read&&!dateDraft&& !/\d|\b(?:mes|pasado|proximo|viene|ayer|anteayer|ultimo)\b/.test(input)&&!timeResult)return null;
+  if(!read&&!dateDraft&& !/\d|\b(?:mes|pasado|proxim[oa]|siguiente|viene|ayer|anteayer|ultimo)\b/.test(input)&&!timeResult)return null;
   if((command||edit)&&draft)return null;
   const resolved=resolveCalendarDate(input,reference,{read:!!read});
   if(!resolved)return null;
@@ -187,7 +189,7 @@ export function planCalendarTurn(raw,value,{draft,reference}){
   }
   const action=dateDraft?draft.action:'crear_tarea';
   if(!action.endsWith('_tarea'))return null;
-  const args={...(command&&preceding?{title:raw.slice(start+labelOffset,start+labelOffset+preceding.length)}:{}),...(timeResult?.time?{time:timeResult.time}:{})};
+  const args={...(command&&preceding?{title:raw.slice(start+labelOffset,start+labelOffset+preceding.length).replace(/,\s*$/,'')}:{}),...(timeResult?.time?{time:timeResult.time}:{})};
   const plan={kind:'action',topic:'calendario',action,args,resume:!!dateDraft,times:timeResult?.times};
   if(resolved.issue){
     plan.args.aclarar='date';
