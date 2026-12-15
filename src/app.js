@@ -1,3 +1,4 @@
+import { setupConnect } from './connect.js';
 import { filterReminders, getSummary, isCalendarDate, localDateKey, nextOccurrence, searchReminders, toDateTime, validateReminder } from './reminders.js';
 import { createAppStorage } from './storage.js';
 import { enrichPerson, findPeople, publicPerson } from './people.js';
@@ -92,6 +93,13 @@ function setupSecurityUi(){const card=document.createElement('section');card.cla
 setupSecurityUi();
 function disclosure(content,title,description,open=false){const details=document.createElement('details');details.className='settings-disclosure';details.open=open;const summary=document.createElement('summary');summary.innerHTML=`<span><b>${title}</b><small>${description}</small></span><i>⌄</i>`;const body=document.createElement('div');body.className='disclosure-content';content.before(details);details.append(summary,body);body.append(content);return details}
 function setupSettingsLayout(){const appearance=$('.appearance-card'),memory=$('#memorySettings'),ai=$('#aiSettings'),transcription=$('#transcriptionSettings'),security=$('.security-card'),backup=$('.backup-card');disclosure(appearance,'Apariencia','Claro o negro AMOLED');disclosure(memory,'Memorias y valores predeterminados','Reglas que el asistente recordará',true);disclosure(ai,'Asistente de IA','Proveedor, modelo y llave principal');disclosure(transcription,'Transcripción de voz','Servicio, modelo y llave de audio');const quick=document.createElement('section');quick.className='settings-card quick-config-card';quick.innerHTML='<p class="security-warning"><b>Archivo privado de configuración</b><br>Incluye tus llaves, modelos, direcciones y memorias. No lo compartas ni lo subas a GitHub.</p><div class="backup-actions"><button id="exportAiConfig" type="button" class="primary">Exportar configuración</button><button id="importAiConfig" type="button" class="secondary">Importar configuración</button><input id="aiConfigFile" type="file" accept="application/json,.json" hidden></div><p id="quickConfigResult" class="form-help"></p>';security.before(quick);disclosure(quick,'Configuración rápida','Exporta o importa llaves y preferencias');disclosure(security,'Seguridad','Bloqueo y protección del dispositivo');disclosure(backup,'Respaldos','Drive, exportación y restauración de datos')}
+setupConnect({disclosure,existing:()=>state.tasks,accept:async items=>{
+  state.tasks.push(...items);
+  try{await storage.saveCollections({tasks:state.tasks,people:state.people,notes:state.notes})}
+  catch{state.tasks=state.tasks.filter(t=>!items.includes(t));throw Error('No se pudo verificar el guardado. Revisa la agenda antes de reintentar.')}
+  scheduleCloudBackup();renderAll();
+  for(const item of items)await notify(item);
+}});
 setupSettingsLayout();
 function updateAiStatus(){const remote=useExternalAssistant(state.preferences,state.ai) && navigator.onLine;$('#aiStatus').textContent=remote?(state.preferences.assistantMode==='external'?'IA externa':'Local + IA en línea'):'Asistente local';$('#aiStatus').classList.add('ready')}
 async function saveAiAndPreferences(resultSelector='#settingsResult'){state.ai=collectAiSettings();state.preferences={...state.preferences,defaultPriority:$('#defaultPriority').value,defaultReminderMinutes:Number($('#defaultReminderMinutes').value||0),customMemory:$('#customMemory').value.trim()};try{await persistAiSettings();await storage.saveSetting('preferences',state.preferences);scheduleCloudBackup();updateAiStatus();$(resultSelector).textContent='Configuración guardada.';toast('Configuración guardada');processChatQueue()}catch(error){$(resultSelector).textContent=error.message||'No se pudo proteger la configuración.'}}
