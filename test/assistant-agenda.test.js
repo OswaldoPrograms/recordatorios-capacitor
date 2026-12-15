@@ -223,29 +223,31 @@ test('«al rato»: guarda la hora parcial tras recuperar el chat y sigue esperan
 });
 
 test('«al rato»: acepta título antes de la hora y no convierte una consulta o un «sí» en el título',async()=>{
-  const app=harness([]), when='2098-12-14T17:25:00-06:00';
-  await app.sendLocal('Recuérdame lo de la tarea al rato',when);
-  assert.match(await app.sendLocal('Matemáticas',when),/hora exacta/);
+  const app=harness([]), when='2098-12-14T17:25:00-06:00', zone='America/Mexico_City';
+  const send=text=>app.sendLocal(text,when,undefined,zone);
+  await send('Recuérdame lo de la tarea al rato');
+  assert.match(await send('Matemáticas'),/hora exacta/);
   assert.equal(app.state.chat.at(-1).agendaDraft.args.title,'Matemáticas');
-  assert.match(await app.sendLocal('A las 8',when),/hora exacta/);
-  assert.match(await app.sendLocal('De la noche',when),/Guardamos/);
+  assert.match(await send('A las 8'),/hora exacta/);
+  assert.match(await send('De la noche'),/Guardamos/);
   assert.equal(app.state.chat.at(-1).agendaDraft.args.time,'20:00');
 
   const second=harness([]);
-  await second.sendLocal('Recuérdame lo de la tarea al rato',when);
-  await second.sendLocal('A las 19:00',when);
-  assert.match(await second.sendLocal('¿Qué fecha es hoy?',when),/diciembre/);
-  await second.sendLocal('Sí',when);
+  const sendAgain=text=>second.sendLocal(text,when,undefined,zone);
+  await sendAgain('Recuérdame lo de la tarea al rato');
+  await sendAgain('A las 19:00');
+  assert.match(await sendAgain('¿Qué fecha es hoy?'),/diciembre/);
+  await sendAgain('Sí');
   assert.equal(second.state.chat.at(-1).agendaDraft,undefined);
-  assert.match(await second.sendLocal('Contabilidad de costos',when),/Guardamos/);
+  assert.match(await sendAgain('Contabilidad de costos'),/Guardamos/);
   assert.equal(second.state.chat.at(-1).agendaDraft.args.time,'19:00');
   assert.equal(second.state.tasks.length,0);
 });
 
 test('«al rato»: una hora que ya pasó no avanza sola al día siguiente',async()=>{
-  const app=harness([]), when='2098-12-14T22:25:00-06:00';
-  await app.sendLocal('Recuérdame entregar el informe al rato',when);
-  assert.match(await app.sendLocal('A las 7 pm',when),/ya pasaron/);
+  const app=harness([]), when='2098-12-14T22:25:00-06:00', zone='America/Mexico_City';
+  await app.sendLocal('Recuérdame entregar el informe al rato',when,undefined,zone);
+  assert.match(await app.sendLocal('A las 7 pm',when,undefined,zone),/ya pasaron/);
   assert.equal(app.state.chat.at(-1).agendaDraft.args.date,'2098-12-14');
   assert.equal(app.state.tasks.length,0);
 });
