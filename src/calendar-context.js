@@ -16,6 +16,59 @@ const explicitDay=`(?:el (?:dia )?|dia )?\\d{1,2}(?:(?: de | del )(?:${relativeM
 const dayPattern=`(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/.]\\d{1,2}(?:[/.]\\d{2,4})?|${explicitDay}|(?:el )?ultimo dia (?:de este mes|del mes (?:pasado|siguiente)|del proximo mes)|(?:antes de ayer|anteayer|ayer|hoy|pasado manana|manana)|(?:el |este |al |el proximo |proximo |el pasado |pasado )?(?:${daysSource})(?: ${weekdaySuffix})?|(?:en|dentro de|hace) \\d{1,3} (?:dias?|semanas?))`;
 const timeWords=['cero','una','dos','tres','cuatro','cinco','seis','siete','ocho','nueve','diez','once','doce'];
 const timeTail=new RegExp(`(?:^|\\s)((?:a las? )?(?:\\d{1,2}|${timeWords.join('|')}|uno)(?::\\d{2})?(?:\\s*(?:[ap]\\.?\\s*m\\.?|de la (?:manana|tarde|noche|madrugada)))?|(?:al |a )?(?:mediodia|medianoche))$`);
+const timeHead=new RegExp(`^((?:a las? )(?:\\d{1,2}|${timeWords.join('|')}|uno)(?::\\d{2})?(?:\\s*(?:[ap]\\.?\\s*m\\.?|de la (?:manana|tarde|noche|madrugada)))?|(?:al |a )?(?:mediodia|medianoche))(?:\\s*,\\s*|\\s+(?=\\p{L}))`,'u');
+const clockMarker=/a las? |:|[ap]\.?\s*m|mediodia|medianoche/;
+const obligation=/^(?:debo(?: de)?|tengo que|hay que|tendre que)\s+(?=\p{L})/u;
+const asStatement=/^(?:que)\s+(?=\p{L}|\d)/u;
+
+// Consume only calendar expressions at the edges of a reminder. Preserve the original
+// title and reuse the same date/hour validation no matter which edge supplied them.
+function reminderParts(raw,value){
+  let day, time, wrapped=false;
+  function trimLength(n){raw=raw.slice(n);value=value.slice(n);}
+  function trimEnd(n){raw=raw.slice(0,n);value=value.slice(0,n);}
+  const intro=value.match(asStatement);
+  if(intro){
+    const clause=value.slice(intro[0].length);
+    if(!dateHead.test(clause)&&!timeHead.test(clause)&&!obligation.test(clause))return null;
+    wrapped=true;
+    trimLength(intro[0].length);
+  }
+  for(let i=0;i<7;i++){
+    const wrapper=value.match(obligation);
+    const clockTail=value.match(timeTail);
+    const dayEnd=value.match(dateTail), dayStart=value.match(dateHead), clockStart=value.match(timeHead);
+    if(wrapper){
+      wrapped=true;
+      trimLength(wrapper[0].length);
+    }else if(clockTail&&clockMarker.test(clockTail[1])){
+      if(time)return null;
+      time=parseTime(clockTail[1]);
+      trimEnd(clockTail.index);
+    }else if(dayEnd && (!dayStart || dayStart[1].length===dayEnd[1].length && dayEnd.index===0)){
+      if(day)return null;
+      day=dayEnd[1];
+      trimEnd(dayEnd.index);
+    }else if(clockStart){
+      if(time)return null;
+      time=parseTime(clockStart[1]);
+      trimLength(clockStart[0].length);
+    }else if(dayStart){
+      if(day)return null;
+      day=dayStart[1];
+      trimLength(dayStart[0].length);
+    }else if(dayEnd){
+      if(day)return null;
+      day=dayEnd[1];
+      trimEnd(dayEnd.index);
+    }else break;
+    const front=value.match(/^[ ,]+/);
+    if(front)trimLength(front[0].length);
+    const back=value.match(/[ ,]+$/);
+    if(back)trimEnd(back.index);
+  }
+  return day?{day,time,title:raw,wrapped}:null;
+}
 const dateTail=new RegExp(`(?:^|\\s)(?:para )?(${dayPattern})$`);
 const dateHead=new RegExp(`^(?:para )?(${dayPattern})(?:,| (?=\\p{L}))\\s*`, 'u');
 const readPrefix=/^(?:(?:dime|muestrame) )?(?:que (?:(?:tareas|citas|recordatorios|pendientes|eventos) )?(?:tengo|tenia|tuve|hay)|(?:tareas|citas|recordatorios|agenda) (?:para|de|del))\s+/;
@@ -135,6 +188,8 @@ export function planCalendarTurn(raw,value,{draft,reference}){
   if(!read&&!command&&!edit&&!dateDraft)return null;
   const start=(read||command||edit)?.[0].length??0;
   let body=value.slice(start), timeResult, daypart;
+  const parts=command&&!draft?reminderParts(raw.slice(start),body):null;
+  if(command&&!draft&&!parts&&asStatement.test(body))return null;
   if(read){
     const period=body.trim().match(new RegExp(`^(?:(?:la|el) )?(?:esta semana|semana pasada|${nextWeek}|este mes|mes (?:pasado|que viene|siguiente)|proximo mes)$`));
     if(period){
@@ -151,7 +206,7 @@ export function planCalendarTurn(raw,value,{draft,reference}){
     }
   }
   const timePart=body.match(timeTail);
-  if(timePart&&(/a las? |:|[ap]\.?\s*m|mediodia|medianoche/.test(timePart[1]))){
+  if(!parts&&timePart&&clockMarker.test(timePart[1])){
     timeResult=parseTime(timePart[1]);body=body.slice(0,timePart.index).trim();
   }
   let found=body.match(dateTail)??(command?body.match(dateHead):null);
@@ -159,18 +214,19 @@ export function planCalendarTurn(raw,value,{draft,reference}){
     const simple=body.slice(3).match(dateTail);
     if(simple?.index===0){found=[body,simple[1]];found.index=0;}
   }
-  if(!found)return null;
-  const leading=found.index===0&&found[0].length<body.length;
+  if(!found&&!parts)return null;
+  const leading=!parts&&found.index===0&&found[0].length<body.length;
   const labelOffset=leading?found[0].length:0;
-  const preceding=(leading?body.slice(labelOffset):body.slice(0,found.index)).trim();
+  const preceding=parts?fold(parts.title):(leading?body.slice(labelOffset):body.slice(0,found.index)).trim();
   if((read||dateDraft)&&preceding)return null;
   if((command||edit)&&(ambiguousName.test(preceding)||/\b(?:y|nota|contacto|a las?|el dia|este mes|mes pasado|mes siguiente|mes que viene)\b/.test(preceding)))return null;
-  const input=found[1];
+  const input=parts?.day??found[1];
+  if(parts)timeResult=parts.time;
   if(command&&input==='manana'&&/\b(?:doctor|doctora|senor|senora|profesor|profesora)$/.test(preceding))return null;
   if((command||edit)&&/^\d{1,2}$/.test(input))return null;
-  if(command&&leading&&/^(?:el (?:dia )?|dia )?\d{1,2}$/.test(input)&&/^(?:de|del)\b/.test(preceding))return null;
+  if(command&&(leading||parts)&&/^(?:el (?:dia )?|dia )?\d{1,2}$/.test(input)&&/^(?:de|del)\b/.test(preceding))return null;
   // Let the existing parser retain its handling of simple relative phrases and person mentions.
-  if(!read&&!dateDraft&& !/\d|\b(?:mes|pasado|proxim[oa]|siguiente|viene|ayer|anteayer|ultimo)\b/.test(input)&&!timeResult)return null;
+  if(!read&&!dateDraft&& !/\d|\b(?:mes|pasado|proxim[oa]|siguiente|viene|ayer|anteayer|ultimo)\b/.test(input)&&!timeResult&&!parts?.wrapped)return null;
   if((command||edit)&&draft)return null;
   const resolved=resolveCalendarDate(input,reference,{read:!!read});
   if(!resolved)return null;
@@ -189,7 +245,8 @@ export function planCalendarTurn(raw,value,{draft,reference}){
   }
   const action=dateDraft?draft.action:'crear_tarea';
   if(!action.endsWith('_tarea'))return null;
-  const args={...(command&&preceding?{title:raw.slice(start+labelOffset,start+labelOffset+preceding.length).replace(/,\s*$/,'')}:{}),...(timeResult?.time?{time:timeResult.time}:{})};
+  const title=parts?.title??(command&&preceding?raw.slice(start+labelOffset,start+labelOffset+preceding.length).replace(/,\s*$/,''):'');
+  const args={...(title?{title}:{}),...(timeResult?.time?{time:timeResult.time}:{})};
   const plan={kind:'action',topic:'calendario',action,args,resume:!!dateDraft,times:timeResult?.times};
   if(resolved.issue){
     plan.args.aclarar='date';

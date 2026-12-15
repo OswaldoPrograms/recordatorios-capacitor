@@ -106,6 +106,31 @@ test('los nombres y números de un título no se convierten en fechas por accide
   }
 });
 
+test('una misma tarea admite el día y la hora antes o después de la acción',()=>{
+  const options={reference:new Date(2026,11,15,17,25)};
+  const phrases=[
+    'Recuérdame que el lunes debo de llevar lonche al trabajo a las tres',
+    'Recuérdame que debo llevar lonche al trabajo el lunes a las tres',
+    'Recuérdame llevar lonche al trabajo a las tres el lunes',
+    'Recuérdame que el lunes a las tres tengo que llevar lonche al trabajo',
+    'Recuérdame que a las tres el lunes debo llevar lonche al trabajo',
+    'Recuérdame a las tres llevar lonche al trabajo el lunes'
+  ];
+  for(const phrase of phrases){
+    const event=plan(phrase,options);
+    assert.equal(event?.action,'crear_tarea',phrase);
+    assert.deepEqual(event.args,{title:'llevar lonche al trabajo',date:'2026-12-21',aclarar:'time'},phrase);
+    assert.deepEqual(event.times,['03:00','15:00'],phrase);
+  }
+  const explicit=plan('Recuérdame que el lunes a las tres de la tarde debo llevar lonche al trabajo',options);
+  assert.deepEqual(explicit.args,{title:'llevar lonche al trabajo',date:'2026-12-21',time:'15:00'});
+  const missing=plan('Recuérdame que el lunes debo llevar lonche',options);
+  assert.deepEqual(missing.args,{title:'llevar lonche',date:'2026-12-21'});
+  assert.equal(plan(phrases[0]).args.aclarar,'date'); // dicho un lunes, «el lunes» puede ser hoy o en una semana
+  assert.notEqual(plan('No me recuerdes que el lunes debo llevar lonche a las tres',options)?.kind,'action');
+  assert.notEqual(plan('Recuérdame qué tareas tengo el lunes',options)?.kind,'action');
+});
+
 test('dos opciones con fecha fija, selección por nombre, empate y contexto no indefinido',()=>{
   const offered=plan('Mañana pago el internet y el jueves llevo el carro al taller');
   assert.deepEqual(offered.choices,[{title:'Pagar el internet',date:'2026-12-15'},{title:'Llevar el carro al taller',date:'2026-12-17'}]);

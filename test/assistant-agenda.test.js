@@ -270,6 +270,34 @@ test('el lunes de la siguiente semana: propone las dos horas y solo guarda despu
   assert.equal(app.requests.length,0);
 });
 
+test('recordatorio con el día antes de la tarea: conserva la hora ambigua y permite confirmarla',async()=>{
+  const app=harness([]), when='2098-12-16T19:25:00-06:00', zone='America/Mexico_City';
+  const send=phrase=>app.sendLocal(phrase,when,undefined,zone);
+  const reply=await send('Recuérdame que el lunes debo de llevar lonche al trabajo a las tres');
+  assert.match(reply,/03:00.*15:00/);
+  const draft=app.state.chat.at(-1).agendaDraft;
+  assert.equal(draft.args.title,'llevar lonche al trabajo');
+  assert.equal(draft.args.date,'2098-12-22');
+  assert.equal(draft.missingField,'time');
+  assert.equal(app.state.tasks.length,0);
+  assert.match(await send('De la tarde'),/Guardamos/);
+  assert.equal(app.state.tasks.length,0);
+  assert.match(await send('Guardar'),/Agendé.*llevar lonche al trabajo.*15:00/);
+  assert.deepEqual([app.state.tasks[0].date,app.state.tasks[0].time],['2098-12-22','15:00']);
+  assert.equal(app.requests.length,0);
+});
+
+test('si es lunes, conserva las opciones de hora mientras se aclara cuál lunes',async()=>{
+  const app=harness([]), when='2098-12-15T19:25:00-06:00', zone='America/Mexico_City';
+  const send=phrase=>app.sendLocal(phrase,when,undefined,zone);
+  assert.match(await send('Recuérdame que el lunes debo de llevar lonche al trabajo a las tres'),/15 de diciembre.*22 de diciembre/);
+  assert.match(await send('El próximo lunes'),/03:00.*15:00/);
+  assert.match(await send('De la tarde'),/Guardamos/);
+  assert.equal(app.state.tasks.length,0);
+  assert.match(await send('Guardar'),/Agendé.*llevar lonche al trabajo.*15:00/);
+  assert.deepEqual([app.state.tasks[0].date,app.state.tasks[0].time],['2098-12-22','15:00']);
+});
+
 test('un sí aclara «mi ama» tras restaurar el chat y no guarda hasta la orden final',async()=>{
   const app=harness([]);
   app.state.people.push({id:'madre',name:'Lucía',relationship:'madre'});
