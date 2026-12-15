@@ -44,10 +44,19 @@ try {
   manifest = manifest.replace(/(<application\b[^>]*>)/, (_, opening) => opening
     .replace(/\bandroid:icon="[^"]*"/, 'android:icon="@mipmap/luna_launcher"')
     .replace(/\bandroid:roundIcon="[^"]*"/, 'android:roundIcon="@mipmap/luna_launcher"'));
+  if (!manifest.includes('android.intent.action.SEND"')) {
+    const share = `<intent-filter>
+            <action android:name="android.intent.action.SEND" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="text/plain" />
+        </intent-filter>`;
+    manifest = manifest.replace(/(<activity\b[^>]*android:name="[^"]*MainActivity"[^>]*>)/, '$1\n        '+share);
+    if(!manifest.includes(share)) throw Error('No se encontró MainActivity');
+  }
   await writeFile(manifestPath, manifest);
 
   await mkdir(javaPath, { recursive: true });
-  for (const file of ['AlarmPlugin.java','AlarmScheduler.java','AlarmReceiver.java','AlarmActionReceiver.java','AlarmService.java','AlarmActivity.java','BootReceiver.java','BackupStoragePlugin.java','SecureVaultPlugin.java','MicrophonePermissionPlugin.java','LocalVoicePlugin.java'])
+  for (const file of ['AlarmPlugin.java','AlarmScheduler.java','AlarmReceiver.java','AlarmActionReceiver.java','AlarmService.java','AlarmActivity.java','BootReceiver.java','BackupStoragePlugin.java','SecureVaultPlugin.java','MicrophonePermissionPlugin.java','LocalVoicePlugin.java','LunaConnectPlugin.java'])
     await cp(`native/android/${file}`, `${javaPath}/${file}`);
   await mkdir('android/app/src/main/res/xml', { recursive: true });
   await cp('native/android/file_paths.xml', 'android/app/src/main/res/xml/file_paths.xml');
@@ -75,10 +84,17 @@ try {
     activity = activity.replace('registerPlugin(MicrophonePermissionPlugin.class);', 'registerPlugin(MicrophonePermissionPlugin.class);\n        registerPlugin(LocalVoicePlugin.class);');
     await writeFile(mainActivityPath, activity);
   }
+  if(!activity.includes('registerPlugin(LunaConnectPlugin.class)')){
+    activity=activity.replace('registerPlugin(LocalVoicePlugin.class);','registerPlugin(LocalVoicePlugin.class);\n        registerPlugin(LunaConnectPlugin.class);');
+    await writeFile(mainActivityPath,activity);
+  }
   const gradlePath = 'android/app/build.gradle';
   let gradle = await readFile(gradlePath, 'utf8');
   if (!gradle.includes('androidx.biometric:biometric')) {
     gradle = gradle.replace('dependencies {', "dependencies {\n    implementation 'androidx.biometric:biometric:1.1.0'");
+  }
+  if(!gradle.includes('androidx.webkit:webkit:')){
+    gradle=gradle.replace('dependencies {',"dependencies {\n    implementation 'androidx.webkit:webkit:1.12.1'");
   }
   if (!gradle.includes('luna_voice_native')) {
     gradle = gradle.replace('android {', `android {
