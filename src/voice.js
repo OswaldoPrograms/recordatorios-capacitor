@@ -63,6 +63,26 @@ export function decodeToPcm(samples) {
   return pcm;
 }
 
+export function pcmBase64(data){
+  if(typeof data.toBase64==='function')return data.toBase64();
+  const chunks=[];
+  for(let i=0;i<data.length;i+=8192)chunks.push(String.fromCharCode(...data.subarray(i,i+8192)));
+  return btoa(chunks.join(''));
+}
+
+export function previewPcm(samples,sampleRate){
+  if(!Number.isFinite(sampleRate)||sampleRate<8000||samples.length<sampleRate*2 || !samples.some(value=>Math.abs(value)>.01))return null;
+  const step=sampleRate/16000;
+  const mono=new Float32Array(Math.floor(samples.length/step));
+  for(let i=0;i<mono.length;i++){
+    const first=Math.floor(i*step), end=Math.max(first+1,Math.floor((i+1)*step));
+    let total=0;
+    for(let j=first;j<end;j++)total+=samples[j];
+    mono[i]=total/(end-first);
+  }
+  return pcmBase64(decodeToPcm(mono));
+}
+
 export async function encodeRecording(blob) {
   const AudioContext = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
   if(!AudioContext) throw Error('Este dispositivo no puede preparar el audio local.');
@@ -79,11 +99,7 @@ export async function encodeRecording(blob) {
     }
   }
   if(!samples.some(value=>Math.abs(value)>.006)) throw Error('No se detectó voz en la grabación.');
-  const pcm=decodeToPcm(samples);
-  if(typeof pcm.toBase64==='function')return pcm.toBase64();
-  const chunks=[];
-  for(let i=0;i<pcm.length;i+=8192)chunks.push(String.fromCharCode(...pcm.subarray(i,i+8192)));
-  return btoa(chunks.join(''));
+  return pcmBase64(decodeToPcm(samples));
 }
 
 export async function transcribeRecording({mode, blob, local, remote, authorize, signal, encode=encodeRecording}){

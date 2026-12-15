@@ -1,4 +1,4 @@
-import { audioFilename, MODES, recommendedModel, selectVoiceModel, speechScore, transcribeRecording } from './voice.js';
+import { audioFilename, MODES, previewPcm, recommendedModel, selectVoiceModel, speechScore, transcribeRecording } from './voice.js';
 
 const LIST = [
   ['tiny','Whisper Tiny',32152673,'Menor consumo'],
@@ -9,10 +9,11 @@ const el = (tag,text) => Object.assign(document.createElement(tag),{textContent:
 const button = (label,action) => Object.assign(el('button',label),{type:'button',className:'secondary',onclick:action});
 const mb = bytes => (bytes/1e6).toLocaleString('es-MX',{maximumFractionDigits:1})+' MB';
 
-export function setupVoiceUi({form, mic, input, storage, preferences, apiSettings, permitMic, icon, toast}){
+export function setupVoiceUi({form, mic, input, storage, preferences, apiSettings, permitMic, icon, toast, practice, partial=()=>{}}){
   const cap=globalThis.Capacitor;
   const android=cap?.getPlatform?.()==='android';
   const native=android ? cap.Plugins?.LocalVoice : null;
+  const chat={mic,input,partial};
   let measurements={}, status, transfer=null, testing=false, stopTest=false, session=null;
   const rows=new Map();
   const panel=el('section','');
@@ -46,6 +47,16 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
   function draw(){
     modes.value=currentMode();
     modes.disabled=!android;
+    if(practice){
+      const ready=status?.models?.some(model=>model.installed&&model.fits);
+      practice.mic.hidden=!ready;
+      const light=status?.models?.find(model=>model.id==='tiny');
+      const downloading=transfer==='tiny';
+      practice.download.hidden=!downloading&&(!status?.available||ready||!light||light.installed);
+      practice.download.disabled=(!!transfer&&!downloading)||testing;
+      practice.download.textContent=downloading?'Cancelar descarga':'Descargar voz · 32 MB';
+      if(session?.target!==practice&&!downloading)practice.status(!ready&&light?.installed?'No hay suficiente memoria libre para dictar ahora.':'');
+    }
     for(const option of modes.options)option.disabled=option.value!=='api' && !status?.available;
     models.hidden=benchmark.hidden=!status?.available;
     if(android && status?.available===false)help.textContent='El motor local no está disponible. Puedes elegir API.';
@@ -70,7 +81,7 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
     }else status={available:false,models:[]};
     draw();
   }
-  async function manageModel(id){
+  async function manageModel(id,target){
     if(transfer===id){await native.cancelDownload();return;}
     if(transfer || testing)return;
     const model=status?.models.find(m=>m.id===id);
@@ -85,9 +96,10 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
     }
     if(!confirm('¿Descargar '+mb(model.bytes)+'? Después podrás transcribir sin internet.'))return;
     transfer=id;draw();
-    try {await native.download({model:id});message.textContent='Modelo disponible sin conexión.';}
-    catch(error){message.textContent=error.message || 'No se pudo descargar.';}
-    finally {transfer=null;await refresh();}
+    let result;
+    try {await native.download({model:id});result='Voz lista sin conexión.';}
+    catch(error){result=error.message || 'No se pudo descargar.';}
+    finally {transfer=null;await refresh();message.textContent=result;target?.status(result);}
   }
   async function runBenchmark(){
     if(testing){stopTest=true;await native.cancel();return;}
@@ -120,14 +132,61 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
     testing=false;await refresh();
   }
 
-  const setMic=(glyph,title,recording=false)=>{
-    mic.innerHTML=icon(glyph,recording?'fill':'');mic.title=title;
-    mic.setAttribute('aria-label',title);mic.classList.toggle('recording',recording);
+  const setMic=(target,glyph,title,recording=false)=>{
+    const button=target.mic;
+    if(target===chat)button.innerHTML=icon(glyph,recording?'fill':'');
+    else button.textContent=glyph==='microphone'?'Dictar':glyph==='stop'?'Terminar':'Cancelar';
+    button.title=title;button.setAttribute('aria-label',title);button.classList.toggle('recording',recording);
   };
+  function stopPreview(job){
+    clearInterval(job.previewTimer);
+    job.audioContext?.close().catch(()=>{});
+    job.audioContext=null;
+  }
+  async function startPreview(job){
+    const Context=globalThis.AudioContext||globalThis.webkitAudioContext;
+    if(!Context||!globalThis.AudioWorkletNode||job.mode==='api')return;
+    try{
+      await refresh();
+      if(job.phase!=='recording'||job.controller.signal.aborted)return;
+      const model=selectVoiceModel(job.mode,status,measurements);
+      const context=job.audioContext=new Context();
+      await context.audioWorklet.addModule(new URL('./voice-tap.js',import.meta.url));
+      if(job.phase!=='recording'||job.controller.signal.aborted)return;
+      await context.resume();
+      if(job.phase!=='recording'||job.controller.signal.aborted)return;
+      const node=new AudioWorkletNode(context,'luna-voice-tap',{outputChannelCount:[1]});
+      const source=context.createMediaStreamSource(job.stream);source.connect(node).connect(context.destination);
+      // Keep a short, cumulative preview. The final pass still uses the entire recording.
+      const samples=new Float32Array(context.sampleRate*10);
+      let length=0,previous=0,attempts=0;
+      node.port.onmessage=({data})=>{
+        const room=Math.min(samples.length-length,data.length);
+        if(room>0){samples.set(data.subarray(0,room),length);length+=room;}
+      };
+      job.previewTimer=setInterval(()=>{
+        if(job.phase!=='recording'||job.nativeRunning||attempts>=3||length-previous<context.sampleRate*2)return;
+        previous=length;
+        const pcm=previewPcm(samples.subarray(0,length),context.sampleRate);
+        if(!pcm)return;
+        attempts++;
+        // One inference at a time. Stop waits for this pass before asking for the final result.
+        job.nativeRunning=true;
+        job.previewJob=Promise.resolve().then(()=>{
+          job.controller.signal.throwIfAborted();
+          return native.transcribe({model,pcm});
+        }).then(result=>{
+          const text=result.text?.trim();
+          if(job.phase==='recording'&&!job.controller.signal.aborted&&text)job.target.partial?.(text);
+        }).catch(()=>{}).finally(()=>{job.nativeRunning=false;});
+      },2600);
+    }catch{stopPreview(job);}
+  }
   const cleanup=job=>{
     clearTimeout(job.timer);
+    stopPreview(job);
     job.stream?.getTracks().forEach(track=>track.stop());
-    if(session===job){session=null;setMic('microphone','Dictar mensaje');draw();}
+    if(session===job){session=null;setMic(job.target,'microphone','Dictar mensaje');job.target.status?.('');job.target.partial?.('');draw();}
   };
   async function sendApi(blob,signal){
     const {key,endpoint,model}=apiSettings();
@@ -143,17 +202,21 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
   }
   async function finish(job){
     clearTimeout(job.timer);
-    job.stream.getTracks().forEach(track=>track.stop());
-    if(job.controller.signal.aborted){cleanup(job);return;}
+    stopPreview(job);
+    job.stream?.getTracks().forEach(track=>track.stop());
+    if(job.controller.signal.aborted){await job.previewJob;cleanup(job);return;}
     job.phase='transcribe';
-    setMic('x-circle','Cancelar transcripción');
+    setMic(job.target,'x-circle','Cancelar transcripción');
+    job.target.status?.('Revisando lo que dijiste…');
     try {
+      await job.previewJob;
+      job.controller.signal.throwIfAborted();
       const blob=new Blob(job.chunks,{type:job.recorder.mimeType || job.chunks[0]?.type || 'audio/webm'});
       job.chunks.length=0;
       if(!blob.size)throw Error('No se grabó audio.');
       const signal=job.controller.signal;
       const text=await transcribeRecording({
-        mode:job.mode,blob,signal,remote:sendApi,
+        mode:job.mode,blob,signal,remote:job.target===practice?null:sendApi,
         local:async (blob,signal,encode)=>{
           await refresh();signal.throwIfAborted();
           const model=selectVoiceModel(job.mode,status,measurements);
@@ -170,24 +233,34 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
       });
       signal.throwIfAborted();
       if(!text?.trim())throw Error('No se reconoció voz.');
-      input.value=[input.value.trimEnd(),text.trim()].filter(Boolean).join(' ');
-      if(input.getClientRects().length)input.focus();
-    }catch(error){if(!job.controller.signal.aborted)toast(error.message || 'No se pudo transcribir el audio.');}
-    finally{cleanup(job);}
+      const field=job.target.input;
+      field.value=[field.value.trimEnd(),text.trim()].filter(Boolean).join(' ');
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    }catch(error){if(!job.controller.signal.aborted){
+      const message=error.message||'No se pudo transcribir el audio.';
+      cleanup(job);
+      if(job.target.status)job.target.status(message);else toast(message);
+    }}finally{cleanup(job);}
   }
   function cancel(job){
     job.controller.abort();
     if(job.recorder?.state==='recording')job.recorder.stop();
     if(job.nativeRunning)native.cancel().catch(()=>{});
     // Keep the job occupied until the native worker exits; it owns the model memory.
-    if(job.phase==='transcribe'){setMic('x-circle','Cancelando la transcripción…');return;}
+    stopPreview(job);
+    if(job.phase==='transcribe'||job.previewJob&&job.nativeRunning){
+      setMic(job.target,'x-circle','Cancelando la transcripción…');
+      if(job.phase!=='transcribe')job.previewJob.finally(()=>cleanup(job));
+      return;
+    }
     cleanup(job);
   }
-  mic.onclick=async()=>{
-    if(session?.phase==='recording'){session.phase='stopping';session.recorder.stop();return;}
+  async function toggle(target){
+    if(session?.phase==='recording'&&session.target===target){session.phase='stopping';session.recorder.stop();return;}
     if(session){cancel(session);return;}
     if(testing){toast('Cancela la prueba de rendimiento antes de dictar.');return;}
-    const job=session={controller:new AbortController(),chunks:[],phase:'permission',mode:currentMode()};
+    const mode=target===practice?'auto':currentMode();
+    const job=session={controller:new AbortController(),chunks:[],phase:'permission',mode,target};
     draw();
     try{
       await permitMic();
@@ -200,18 +273,30 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
       recorder.ondataavailable=event=>{if(event.data.size && !job.controller.signal.aborted)job.chunks.push(event.data);};
       recorder.onstop=()=>finish(job);
       recorder.onerror=()=>{cancel(job);toast('No se pudo grabar el audio.');};
-      recorder.start();job.phase='recording';setMic('stop','Terminar grabación',true);
+      recorder.start();job.phase='recording';setMic(target,'stop','Terminar grabación',true);
+      target.status?.('Escuchando…');
+      startPreview(job);
       if(job.mode!=='api')job.timer=setTimeout(()=>{
         if(recorder.state==='recording'){job.phase='stopping';recorder.stop();}
       },40000);
-    }catch(error){if(!job.controller.signal.aborted)toast(error.message || 'No fue posible acceder al micrófono.');cleanup(job);}
-  };
+    }catch(error){
+      const active=!job.controller.signal.aborted;
+      cleanup(job);
+      if(active){
+        const message=error.message || 'No fue posible acceder al micrófono.';
+        if(target.status)target.status(message);else toast(message);
+      }
+    }
+  }
+  mic.onclick=()=>toggle(chat);
+  if(practice){practice.mic.onclick=()=>toggle(practice);practice.download.onclick=()=>manageModel('tiny',practice);}
   document.addEventListener('visibilitychange',()=>{if(document.hidden && session)cancel(session);});
   if(native)Promise.resolve(native.addListener('modelProgress',({id,received})=>{
     if(transfer!==id || !rows.has(id))return;
     const {progress,state}=rows.get(id);
     progress.value=received;
     state.textContent=`Descargando · ${Math.floor(received*100/progress.max)} %`;
+    if(practice&&id==='tiny')practice.status(state.textContent);
   })).catch(()=>{});
   modes.onchange=async()=>{
     const prefs=preferences();
@@ -223,6 +308,6 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
   return {
     refresh, draw,
     restoreBenchmarks(saved){measurements=saved || {};draw();},
-    cancel(){if(session)cancel(session);}
+    cancel(target){if(session&&(!target||session.target===target))cancel(session);}
   };
 }

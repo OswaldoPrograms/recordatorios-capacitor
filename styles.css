@@ -109,7 +109,7 @@ body.chat-active .workspace main{height:100%;padding-top:20px;padding-bottom:20p
 .assistant-overview h2{font-size:clamp(1.5rem,4vw,2.25rem);margin:.25em 0;overflow-wrap:anywhere}
 .overview-status{color:var(--muted);margin:.4em 0 .8em}
 .draft-summary,.chat-result{display:grid;gap:5px;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--border);border-radius:13px;padding:12px;background:var(--surface-2)}
-.draft-summary{border-inline-start:3px solid var(--primary);margin-bottom:10px}
+.draft-summary{border-inline-start:3px solid var(--primary);margin-top:10px}
 .draft-summary .eyebrow,.chat-result .eyebrow{letter-spacing:.07em}
 .draft-summary dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 10px;margin:4px 0 0;font-size:.85rem}
 .draft-summary dt,.chat-result small,.chat-note-excerpt{color:var(--muted)}
@@ -267,6 +267,24 @@ button:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-vi
 .draft-summary,.chat-result { border-radius:15px; }
 .draft-summary { background:var(--surface-cool); border-inline-start-color:var(--outline); }
 .chat-result { background:var(--surface-2); }
+
+.luna-onboarding { width:min(520px,calc(100% - 28px)); max-height:calc(var(--visible-height,100dvh) - 28px); padding:0; border:1px solid var(--border); background:var(--surface); color:var(--text); border-radius:22px; overflow:auto; }
+.luna-onboarding::backdrop { background:rgba(12,10,24,.56); }
+.luna-setup-card { display:grid; gap:12px; padding:clamp(16px,4vw,26px); }
+.luna-setup-card h2,.luna-setup-card p { margin:0; }
+.luna-setup-card section,.luna-setup-card form { display:grid; gap:10px; }
+.luna-setup-card [hidden],.chat-capture[hidden],.chat-capture [hidden] { display:none!important; }
+.setup-choice { display:grid; text-align:left; gap:3px; }
+.setup-choice small,.setup-hint,.setup-voice small,.capture-transcript { color:var(--muted); }
+.setup-actions,.setup-voice { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+.luna-capture-fields { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1.35fr) minmax(0,1fr); gap:6px; margin:0; }
+.luna-capture-fields div { min-width:0; padding:6px 8px; background:var(--surface-2); border-radius:10px; }
+.luna-capture-fields dt { color:var(--muted); font-size:.72rem; }
+.luna-capture-fields dd { margin:2px 0 0; color:var(--muted); font-size:.84rem; overflow-wrap:anywhere; }
+.luna-capture-fields dd.filled { color:var(--text); font-weight:650; }
+.chat-capture { background:var(--surface); padding:6px 10px 0; }
+.chat-capture dd,.capture-transcript { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+.capture-transcript { margin:0 0 5px; font-size:.8rem; }
 .draft-suggestions button,.chat-suggestions button {
   background:var(--surface);
   border-color:var(--field-border);

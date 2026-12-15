@@ -1,5 +1,12 @@
-export function queuedMessage(content, id = crypto.randomUUID(), createdAt = new Date().toISOString()) {
-  return { id, role: 'user', content, status: 'pending', createdAt };
+export function queuedMessage(content, id = crypto.randomUUID(), createdAt = new Date().toISOString(), timeZone) {
+  return { id, role: 'user', content, status: 'pending', createdAt, ...(timeZone?{timeZone}:{}) };
+}
+
+export function historyTimeReferences(messages,messageId,limit=20){
+  const end=messages.findIndex(message=>message.id===messageId);
+  if(end<0)return [];
+  const history=messages.slice(0,end+1).filter(message=>!message.localOnly && (message.role==='user'||message.role==='assistant')).slice(-limit);
+  return history.filter(message=>message.role==='user'&&message.createdAt).map(message=>({createdAt:message.createdAt,timeZone:message.timeZone}));
 }
 
 export function normalizeChat(messages = []) {
@@ -18,7 +25,7 @@ export function historyThrough(messages, messageId, limit = 20) {
   const index = messages.findIndex(message => message.id === messageId);
   if (index < 0) return [];
   return messages.slice(0, index + 1)
-    .filter(message => message.role === 'user' || message.role === 'assistant')
+    .filter(message => !message.localOnly && (message.role === 'user' || message.role === 'assistant'))
     .slice(-limit)
     .map(({ role, content }) => ({ role, content }));
 }

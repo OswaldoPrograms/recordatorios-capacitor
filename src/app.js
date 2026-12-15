@@ -1,11 +1,17 @@
 import { filterReminders, getSummary, isCalendarDate, localDateKey, nextOccurrence, searchReminders, toDateTime, validateReminder } from './reminders.js';
 import { createAppStorage } from './storage.js';
 import { enrichPerson, findPeople, publicPerson } from './people.js';
-import { searchNotes } from './notes.js';
-import { historyThrough, isRetryableDeliveryError, nextPendingMessage, normalizeChat, queuedMessage } from './chat-queue.js';
+import { publicNote, searchNotes } from './notes.js';
+import { historyThrough, historyTimeReferences, isRetryableDeliveryError, nextPendingMessage, normalizeChat, queuedMessage } from './chat-queue.js';
+import { describeMessageTime, deviceTimeZone } from './calendar-context.js';
+import { latestChoiceContext, latestReferenceFocus, makeReferenceFocus } from './local-followup.js';
 import { ambiguousTimeChoices, broadTimeChoices, draftActions, draftSuggestions, hasAmbiguousTime, latestAgendaDraftEntry, prepareAgendaAction, resolveDraftSuggestion } from './agenda-drafts.js';
 import { agendaOverview, canUndoTask, draftSummary, makeTaskReceipt, undoTaskChange } from './assistant-view.js';
+import { agendaReply, draftReplyText, incompleteReply, noteContentReply, notesReply, taskSavedReply } from './assistant-replies.js';
 import { setupVoiceUi } from './voice-ui.js';
+import { createOnboarding, previewFields } from './onboarding.js';
+import { createPreview, shouldOfferSetup, useExternalAssistant } from './setup-preview.js';
+import { loadLocalModel, localDraftControl, planLocalTurn } from './local-assistant.js';
 const $=(s)=>document.querySelector(s), $$=(s)=>[...document.querySelectorAll(s)];
 const icon=(name,weight='')=>`<i class="${weight==='fill'?'ph-fill':'ph'} ph-${name}" aria-hidden="true"></i>`;
 const KEYS={tasks:'recordatorios.v1',people:'recordatorios.people.v1',notes:'recordatorios.notes.v1',ai:'recordatorios.ai.v1',chat:'recordatorios.chat.v1',preferences:'recordatorios.preferences.v1',voiceBenchmarks:'recordatorios.voiceBenchmarks.v1'};
@@ -87,7 +93,7 @@ setupSecurityUi();
 function disclosure(content,title,description,open=false){const details=document.createElement('details');details.className='settings-disclosure';details.open=open;const summary=document.createElement('summary');summary.innerHTML=`<span><b>${title}</b><small>${description}</small></span><i>⌄</i>`;const body=document.createElement('div');body.className='disclosure-content';content.before(details);details.append(summary,body);body.append(content);return details}
 function setupSettingsLayout(){const appearance=$('.appearance-card'),memory=$('#memorySettings'),ai=$('#aiSettings'),transcription=$('#transcriptionSettings'),security=$('.security-card'),backup=$('.backup-card');disclosure(appearance,'Apariencia','Claro o negro AMOLED');disclosure(memory,'Memorias y valores predeterminados','Reglas que el asistente recordará',true);disclosure(ai,'Asistente de IA','Proveedor, modelo y llave principal');disclosure(transcription,'Transcripción de voz','Servicio, modelo y llave de audio');const quick=document.createElement('section');quick.className='settings-card quick-config-card';quick.innerHTML='<p class="security-warning"><b>Archivo privado de configuración</b><br>Incluye tus llaves, modelos, direcciones y memorias. No lo compartas ni lo subas a GitHub.</p><div class="backup-actions"><button id="exportAiConfig" type="button" class="primary">Exportar configuración</button><button id="importAiConfig" type="button" class="secondary">Importar configuración</button><input id="aiConfigFile" type="file" accept="application/json,.json" hidden></div><p id="quickConfigResult" class="form-help"></p>';security.before(quick);disclosure(quick,'Configuración rápida','Exporta o importa llaves y preferencias');disclosure(security,'Seguridad','Bloqueo y protección del dispositivo');disclosure(backup,'Respaldos','Drive, exportación y restauración de datos')}
 setupSettingsLayout();
-function updateAiStatus(){const ok=!!state.ai.key;$('#aiStatus').textContent=ok?'IA configurada':'Sin configurar';$('#aiStatus').classList.toggle('ready',ok)}
+function updateAiStatus(){const remote=useExternalAssistant(state.preferences,state.ai) && navigator.onLine;$('#aiStatus').textContent=remote?(state.preferences.assistantMode==='external'?'IA externa':'Local + IA en línea'):'Asistente local';$('#aiStatus').classList.add('ready')}
 async function saveAiAndPreferences(resultSelector='#settingsResult'){state.ai=collectAiSettings();state.preferences={...state.preferences,defaultPriority:$('#defaultPriority').value,defaultReminderMinutes:Number($('#defaultReminderMinutes').value||0),customMemory:$('#customMemory').value.trim()};try{await persistAiSettings();await storage.saveSetting('preferences',state.preferences);scheduleCloudBackup();updateAiStatus();$(resultSelector).textContent='Configuración guardada.';toast('Configuración guardada');processChatQueue()}catch(error){$(resultSelector).textContent=error.message||'No se pudo proteger la configuración.'}}
 $('#aiProvider').onchange=e=>{const p=presets[e.target.value];if(p){$('#aiEndpoint').value=p.endpoint;$('#aiModel').value=p.model}};$('#toggleKey').onclick=()=>{$('#aiKey').type=$('#aiKey').type==='password'?'text':'password'};$('#toggleTranscriptionKey').onclick=()=>{$('#transcriptionKey').type=$('#transcriptionKey').type==='password'?'text':'password'};$('#aiSettings').onsubmit=e=>{e.preventDefault();saveAiAndPreferences()};$('#memorySettings').onsubmit=e=>{e.preventDefault();saveAiAndPreferences('#memoryResult')};$('#transcriptionSettings').onsubmit=e=>{e.preventDefault();saveAiAndPreferences('#transcriptionResult')};
 const tools=[{type:'function',function:{name:'crear_tarea',description:'Crea una tarea',parameters:{type:'object',properties:{title:{type:'string'},date:{type:'string',description:'YYYY-MM-DD'},time:{type:'string',description:'HH:mm'},notes:{type:'string'},priority:{type:'string',enum:['low','medium','high']},tags:{type:'array',items:{type:'string'}},personName:{type:'string'}},required:['title','date','time']}}},{type:'function',function:{name:'buscar_tareas',description:'Busca tareas para consultarlas o modificarlas',parameters:{type:'object',properties:{query:{type:'string'},pendingOnly:{type:'boolean'}}}}},{type:'function',function:{name:'actualizar_tarea',description:'Modifica una tarea encontrada previamente. Envía solamente los campos que cambian. Si cambias la fecha o la hora de una tarea completada, se reabre automáticamente como pendiente.',parameters:{type:'object',properties:{id:{type:'string'},title:{type:'string'},date:{type:'string'},time:{type:'string'},notes:{type:'string'},priority:{type:'string',enum:['low','medium','high']},tags:{type:'array',items:{type:'string'}},personName:{type:'string'}},required:['id']}}},{type:'function',function:{name:'completar_tarea',description:'Completa una tarea encontrada previamente',parameters:{type:'object',properties:{id:{type:'string'}},required:['id']}}},{type:'function',function:{name:'crear_persona',description:'Registra una persona',parameters:{type:'object',properties:{name:{type:'string'},email:{type:'string'},phone:{type:'string'}},required:['name']}}},{type:'function',function:{name:'crear_nota',description:'Crea una nota',parameters:{type:'object',properties:{title:{type:'string'},content:{type:'string'}},required:['title','content']}}}];
@@ -117,11 +123,10 @@ for (const name of draftActions) {
 const draftsTool = {type:'function',function:{name:'continuar_borrador',description:'Completa el borrador con los datos nuevos que el usuario acaba de proporcionar. Envía solo los campos que aclaró; no inventes datos ni cambies la acción del borrador.',parameters:{type:'object',properties:{}}}};
 const discardTool = {type:'function',function:{name:'cancelar_borrador',description:'Cancela el borrador solo si el usuario pide explícitamente descartarlo.',parameters:{type:'object',properties:{}}}};
 
-async function runReadTool(name,args,reference) {
+async function runReadTool(name,args,reference,timeContext) {
   if (name==='consultar_hora_actual') return {
-    isoLocal:localDateKey(reference)+'T'+String(reference.getHours()).padStart(2,'0')+':'+String(reference.getMinutes()).padStart(2,'0'),
-    fecha:reference.toLocaleDateString('es-MX',{dateStyle:'full'}), hora:reference.toLocaleTimeString('es-MX',{timeStyle:'short'}),
-    zona:Intl.DateTimeFormat().resolvedOptions().timeZone
+    isoLocal:timeContext.date+'T'+timeContext.time, fecha:timeContext.phrase, hora:timeContext.time,
+    dia:timeContext.weekday, mes:timeContext.month, anio:timeContext.year, zona:timeContext.zone
   };
   if (name==='buscar_tareas') {
     if ((args.dateFrom !== undefined && !isCalendarDate(args.dateFrom)) ||
@@ -200,22 +205,95 @@ async function applyAgendaAction(prepared,message) {
     if(prepared.existing)await cancel(prepared.existing);
     await notify(prepared.item);
     const target=prepared.item.personId && person(prepared.item.personId);
-    return (prepared.existing ? 'Actualicé' : 'Agendé')+' «'+prepared.item.title+'» para '+fmt(prepared.item)+(target?' con '+target.name:'')+(prepared.reopened?'. Volvió a quedar pendiente.':'.');
+    return taskSavedReply(prepared.item,{updated:!!prepared.existing,reopened:prepared.reopened,contact:target?.name,reference:messageReference(message)});
   }
   return 'Actualicé los datos de '+updatedPerson.name+'.';
 }
 
-async function agent(history, message) {
+function messageReference(message){
+  return describeMessageTime(message).civil;
+}
+
+function replyContext(message){
+  return {people:state.people,tasks:state.tasks,reference:messageReference(message)};
+}
+
+async function getLocalTurn(message,{online=false}={}){
+  if(Object.hasOwn(message,'agendaDraft') || message.draftReply)return {kind:'control'};
+  const draft=latestAgendaDraftEntry(state.chat,message.id)?.draft;
+  if(localDraftControl(message.content,draft))return {kind:'control'};
+  if(online&&state.preferences.assistantMode==='external'&&state.ai.key&&!draft?.local)return null;
+  try{
+    const model=await loadLocalModel();
+    return planLocalTurn(model,message.content,{draft,tasks:state.tasks,notes:state.notes,people:state.people,reference:messageReference(message),choices:latestChoiceContext(state.chat,message.id),focus:latestReferenceFocus(state.chat,message.id)});
+  }catch(error){console.warn('No se pudo iniciar el asistente local.', error);return null}
+}
+
+async function respondLocally(plan,message,draft){
+  if(Object.hasOwn(plan,'referenceFocus'))message.referenceFocus=plan.referenceFocus;
+  if(plan.kind==='choice'){
+    message.localChoices=plan.choices;
+    return plan.text;
+  }
+  if(plan.kind==='reply'||plan.kind==='focus')return plan.text;
+  if(plan.kind==='note-reference'){
+    const current=state.notes.find(note=>note.id===plan.id);
+    if(!current)return 'Esa nota ya no está disponible. ¿Cuál quieres buscar?';
+    const note=publicNote(current);
+    message.noteResults=[{id:note.id,updatedAt:note.updatedAt}];
+    return noteContentReply(note);
+  }
+  if(plan.kind==='note-draft'){
+    message.referenceFocus=null;
+    message.noteDraft=plan.content;
+    return 'Lo dejé como borrador de nota, sin programar ningún aviso. Si te parece bien, puedes revisarla y guardarla.';
+  }
+  if(plan.kind==='action'){
+    const previousChoices=message.localChoices;
+    if(plan.remainingChoices)message.localChoices=plan.remainingChoices;
+    else if(!plan.resume&&!Object.hasOwn(plan,'referenceFocus'))message.referenceFocus=null;
+    let answer;
+    try{answer=await handleAgendaProposal(plan.action,plan.args,plan.resume?draft:null,message,{local:true,suggestedTimes:plan.times,dateQuestion:plan.dateQuestion,dateOptions:plan.dateOptions,timeQuestion:plan.timeQuestion,personMeaning:plan.personMeaning});}
+    catch(error){if(previousChoices===undefined)delete message.localChoices;else message.localChoices=previousChoices;throw error;}
+    return plan.remainingChoices?.length ? answer+'\n\nCuando terminemos, puedes decirme «la otra» para preparar el siguiente recordatorio.' : answer;
+  }
+  if(plan.kind==='tasks'){
+    const results=searchReminders(state.tasks,plan.args);
+    const all=plan.daypart?results.filter(task=>task.time>=plan.daypart[0]&&task.time<plan.daypart[1]):results;
+    if(plan.times?.length>1){
+      const groups=plan.times.map(time=>{
+        const matches=all.filter(task=>task.time===time);
+        return {time,total:matches.length,tasks:matches.slice(0,4)};
+      });
+      message.referenceFocus=makeReferenceFocus('tasks',groups.flatMap(group=>group.tasks));
+      return agendaReply(plan,[],messageReference(message),groups);
+    }
+    const tasks=plan.times?.length ? all.filter(task=>plan.times.includes(task.time)) : all;
+    message.referenceFocus=makeReferenceFocus('tasks',tasks.slice(0,8));
+    return agendaReply(plan,tasks,messageReference(message));
+  }
+  if(plan.kind==='notes'){
+    const results=searchNotes(state.notes,plan.args.query,8);
+    message.noteResults=results.slice(0,3).map(({id,excerpt,updatedAt})=>({id,excerpt,updatedAt}));
+    message.referenceFocus=makeReferenceFocus('notes',message.noteResults);
+    return notesReply(results.length,plan.args.query,message.noteResults.length);
+  }
+}
+
+async function agent(history, message, localPlan = null, useRemote = true) {
   if (Object.hasOwn(message,'agendaDraft')) return message.agendaDraft
-    ? 'Dejé la solicitud en borrador. '+message.agendaDraft.question
+    ? draftReplyText(message.agendaDraft,{...replyContext(message),recap:true})
     : 'Esta solicitud ya se procesó. Revisa tu agenda para ver el resultado.';
-  const sent = new Date(message.createdAt);
-  const reference = Number.isFinite(+sent) ? sent : new Date();
+  const timeContext=describeMessageTime(message);
+  const reference=timeContext.civil;
   const entry = latestAgendaDraftEntry(state.chat,message.id);
   const draft = entry?.draft;
   if (draft?.missingField==='conflict' && !message.draftReply && /^\s*(?:mant[eé]n(?: el)? horario|mantener(?: el)? horario|s[ií],? mant[eé]n(?: el)? horario)[.!]?\s*$/i.test(message.content)) {
     const choice=resolveDraftSuggestion(draft,'keep-time',undefined,{people:state.people,tasks:state.tasks});
     if(choice)return handleAgendaProposal(draft.action,choice.args,draft,message);
+  }
+  if(draft?.local && draft.missingField==='confirm' && !message.draftReply && /^\s*(?:guardar|guarda(?: la tarea| el cambio)?|confirma(?:r)?)[.!]?\s*$/i.test(message.content)){
+    return handleAgendaProposal(draft.action,{confirmLocal:true},draft,message);
   }
   if (message.draftReply) {
     const {sourceId,option,value}=message.draftReply;
@@ -229,13 +307,25 @@ async function agent(history, message) {
     return 'Descarté el borrador. No hice cambios en la agenda.';
   }
   if (draft?.candidateIds?.length && numericChoice) return handleAgendaProposal(draft.action,{personChoice:Number(numericChoice[1])},draft,message);
-  if (draft?.action.endsWith('_tarea') && /^\s*(?:sin asignar|sin persona|sin responsable)[.!]?\s*$/i.test(message.content)) {
+  if (draft?.missingField==='personName' && draft.action.endsWith('_tarea') && /^\s*(?:sin asignar|sin persona|sin responsable)[.!]?\s*$/i.test(message.content)) {
     return handleAgendaProposal(draft.action,{personName:''},draft,message);
+  }
+  if(localPlan && localPlan.kind!=='control'){
+    if(localPlan.recap && entry)message.draftPromptSource=entry.sourceId;
+    return respondLocally(localPlan,message,draft);
+  }
+  if(!useRemote){
+    if(entry)message.draftPromptSource=entry.sourceId;
+    return incompleteReply(draft,replyContext(message));
   }
   const rules = [
     'Te llamas Luna, la asistente de Luna Agenda. Responde en español, en texto plano y con claridad.',
-    'El usuario se llama '+(state.ai.ownerName||'usuario')+'. Fecha y hora locales al escribir este mensaje: '+localDateKey(reference)+' a las '+reference.toLocaleTimeString('es-MX',{timeStyle:'short'}),
+    'Habla en español natural y cercano, de tú. Empieza por lo que la persona necesita saber; usa una frase completa para un resultado y una lista breve para varios. Si falta algo, retoma un dato útil que ya dio y haz una sola pregunta. No empieces siempre con «Claro» ni repitas toda la solicitud.',
+    'Distingue entre algo que quedó preparado y algo que se guardó. No digas «listo» o «ya quedó» si falta una respuesta, si la herramienta falló o si nada se guardó.',
+    'El usuario se llama '+(state.ai.ownerName||'usuario')+'. Fecha y hora locales al escribir este mensaje: '+timeContext.phrase+' [ISO local '+timeContext.date+'T'+timeContext.time+'].',
     'Interpreta hoy, mañana y los minutos u horas relativos con la referencia del mensaje en que se dijeron. Si un borrador ya tiene fecha, no la recalcules.',
+    'Si la fecha pedida para una alarma ya pasó, di qué fecha se entendió y pregunta antes de proponer otra; nunca la muevas automáticamente a otro mes o año. Para consultar la agenda, usa la fecha pasada si eso pidió el usuario. Distingue el momento del mensaje del momento de procesamiento.',
+    'Referencias cronológicas de los mensajes del usuario que siguen, en el mismo orden: '+historyTimeReferences(state.chat,message.id).map(item=>describeMessageTime(item).phrase).join(' | '),
     'Para crear o editar una tarea, llama a la herramienta incluso si falta el título, fecha, hora o persona. Omite los datos desconocidos o ambiguos; nunca inventes una fecha, hora o contacto. Si la persona es parte de la solicitud, pasa la referencia original en personName, aunque no haya coincidencias.',
     'Si el usuario pide cambiar la fecha pero no indica cuándo, o hay expresiones como «por la tarde» o «a las ocho» sin hora exacta, pasa aclarar con el dato pendiente. No asumas AM o PM sin contexto. Usa personName vacío solo si el usuario pide que quede sin asignar.',
     'Si hay un borrador y el usuario contesta a la pregunta pendiente, llama a continuar_borrador con los datos nuevos, no recrees la solicitud. Para elegir un número de la lista, usa personChoice solo si el mensaje identifica expresamente ese número. Si pide otro cambio independiente, no ejecutes el borrador; explícale que puede completarlo o cancelarlo primero.',
@@ -274,12 +364,15 @@ async function agent(history, message) {
         const resume=name==='continuar_borrador';
         if(draft && !resume)return 'Ya hay un borrador pendiente. Complétalo o dime «cancela el borrador» antes de iniciar otro.';
         if(Object.hasOwn(args,'personChoice') && (!resume || Number(numericChoice?.[1]) !== args.personChoice)) delete args.personChoice;
+        delete args.confirmLocal;
+        delete args.confirmSchedule;
+        delete args.confirmPersonMeaning;
         return handleAgendaProposal(resume?draft.action:name,args,resume?draft:null,message);
       } else if(mutations.has(name)){
         if (draft) return 'Hay un borrador pendiente. Complétalo o dime «cancela el borrador» antes de hacer otro cambio.';
         else {result=await runOtherMutation(name,args);if(result?.success)mutationPerformed=true}
       } else {
-        result=await runReadTool(name,args,reference);
+        result=await runReadTool(name,args,reference,timeContext);
         if(name==='buscar_notas' && Array.isArray(result)){
           const notes=new Map((message.noteResults??[]).map(note=>[note.id,note]));
           result.forEach(({id,excerpt,updatedAt})=>notes.set(id,{id,excerpt,updatedAt}));
@@ -292,19 +385,23 @@ async function agent(history, message) {
   return mutationPerformed?'Realicé la acción solicitada.':'No pude completar la solicitud.';
 }
 
-async function handleAgendaProposal(action,args,draft,message) {
-  const timeChoices=action==='actualizar_persona' ? [] : ambiguousTimeChoices(message.content);
-  if (action!=='actualizar_persona' && Object.hasOwn(args,'time') && hasAmbiguousTime(message.content)) {
+async function handleAgendaProposal(action,args,draft,message,{local=false,suggestedTimes,dateQuestion,dateOptions,timeQuestion,personMeaning}={}) {
+  const timeChoices=suggestedTimes ?? (action==='actualizar_persona' ? [] : ambiguousTimeChoices(message.content));
+  if (action!=='actualizar_persona' && !local && Object.hasOwn(args,'time') && hasAmbiguousTime(message.content)) {
     args={...args,aclarar:'time'};
   }
-  const prepared=prepareAgendaAction({action,input:args,previousDraft:draft,requestId:message.id,tasks:state.tasks,people:state.people,preferences:state.preferences});
+  const prepared=prepareAgendaAction({action,input:args,previousDraft:draft,requestId:message.id,tasks:state.tasks,people:state.people,preferences:state.preferences,local,personMeaning});
+  if(prepared.stale){await recordDraft(message,null);return 'La tarea cambió desde que preparé el borrador. No hice cambios; dime de nuevo qué quieres reagendar.'}
   if(prepared.draft){
+    if(prepared.draft.missingField==='date' && dateQuestion){prepared.draft.question=dateQuestion;prepared.draft.dateOptions=dateOptions??[];delete prepared.draft.wording;}
+    if(prepared.draft.missingField==='time' && timeQuestion){prepared.draft.question=timeQuestion;delete prepared.draft.wording;}
     const offered=timeChoices.length ? timeChoices : !Object.hasOwn(args,'time') ? draft?.suggestedTimes : null;
     if(offered?.length)prepared.draft.suggestedTimes=offered;
     const preferred=hasAmbiguousTime(message.content) ? broadTimeChoices(message.content) : !Object.hasOwn(args,'time') ? draft?.preferredTimes : null;
     if(preferred?.length)prepared.draft.preferredTimes=preferred;
     await recordDraft(message,prepared.draft);
-    return 'Dejé la solicitud en borrador. '+prepared.draft.question;
+    const answer=draftReplyText(prepared.draft,replyContext(message));
+    return prepared.draft.local ? answer : 'Lo dejé en borrador. '+answer;
   }
   const answer=await applyAgendaAction(prepared,message);
   if(draft){
@@ -381,6 +478,11 @@ async function undoFromChat(message){
 }
 
 function renderMessageActions(bubble,request){
+  if(typeof request?.noteDraft==='string' && request.noteDraft){
+    const actions=textElement('div','','draft-suggestions');
+    actions.append(chatButton('Revisar nota',()=>openNote({title:'Nota de Luna',content:request.noteDraft})));
+    bubble.append(actions);
+  }
   const receipt=request?.taskReceipt;
   const task=receipt && !receipt.undone && state.tasks.find(item=>item.id===receipt.id);
   if(receipt?.undone)bubble.append(textElement('small','Cambio deshecho','message-delivery'));
@@ -415,13 +517,13 @@ function renderMessageActions(bubble,request){
 function renderDraftSummary(bubble,entry){
   const summary=draftSummary(entry.draft,{people:state.people,tasks:state.tasks});
   const card=textElement('section','','draft-summary');
-  card.append(textElement('div','BORRADOR · AÚN NO GUARDADO','eyebrow'),textElement('strong',summary.title));
+  card.append(textElement('div','BORRADOR','eyebrow'),textElement('strong',summary.title));
   const fields=document.createElement('dl');
   for(const [label,value] of summary.rows){
     fields.append(textElement('dt',label),textElement('dd',value));
   }
   card.append(fields);
-  bubble.prepend(card);
+  bubble.append(card);
 }
 const suggestionContext=()=>({people:state.people,tasks:state.tasks,now:new Date()});
 function addDraftSuggestions(bubble,entry) {
@@ -468,8 +570,8 @@ function addDraftSuggestions(bubble,entry) {
 function renderChat(){
   renderAssistantOverview();
   const entry=latestAgendaDraftEntry(state.chat),last=state.chat.at(-1);
-  const hasQuestion=entry && last?.role==='assistant' && last.replyTo===entry.sourceId;
-  const canReply=entry && !state.chat.some(message=>message.role==='user' && ['pending','sending'].includes(message.status));
+  const hasQuestion=entry && last?.role==='assistant' && (last.replyTo===entry.sourceId || state.chat.find(item=>item.id===last.replyTo)?.draftPromptSource===entry.sourceId);
+  const canReply=entry && !state.chat.some(message=>message.role==='user' && (message.status==='sending' || (message.status==='pending' && (navigator.onLine || !entry.draft.local))));
   $('.chat-suggestions').hidden=!!entry || !last;
   if(!last)return;
   $('#chatMessages').innerHTML='';
@@ -479,7 +581,7 @@ function renderChat(){
     if(!hasQuestion){
       bubble=document.createElement('div');
       bubble.className='message assistant draft-prompt';
-      bubble.textContent=entry.draft.question;
+      bubble.textContent=draftReplyText(entry.draft,{people:state.people,tasks:state.tasks,recap:true});
       $('#chatMessages').append(bubble);
     }
     renderDraftSummary(bubble,entry);
@@ -491,6 +593,43 @@ function renderChat(){
 $('.chat-suggestions').onclick=e=>{const button=e.target.closest('[data-prompt]');if(!button)return;$('#chatInput').value=button.dataset.prompt;$('#chatForm').requestSubmit()};
 $('#newChat').onclick=()=>{if(state.chat.length&&!confirm('¿Iniciar un chat nuevo? Tus tareas, personas y notas no se eliminarán.'))return;voiceUi.cancel();state.chat=[];storage.saveChat([]).catch(console.error);scheduleCloudBackup();$('#chatMessages').replaceChildren();renderChat();toast('Nuevo chat iniciado')};
 $('#mobileNewChat').onclick=()=>$('#newChat').click();
+const onboarding=createOnboarding({loadModel:loadLocalModel,presets,settings:()=>state.ai,save:async(mode,values)=>{
+  const previous=state.ai;
+  const preferences={...state.preferences,setupComplete:true,assistantMode:mode};
+  if(mode==='local'&&!preferences.voiceMode&&!state.ai.transcriptionKey)preferences.voiceMode='auto';
+  if(mode==='external'){
+    // Store through the existing secure settings flow. No request is sent during setup.
+    const {provider,endpoint,model,key}=values;
+    if(new URL(endpoint).protocol!=='https:')throw Error('Usa una URL HTTPS para proteger tu llave.');
+    state.ai={...state.ai,provider,endpoint,model,key};
+  }
+  try{
+    if(mode==='external')await persistAiSettings();
+    await storage.saveSetting('preferences',preferences);
+  }catch(error){state.ai=previous;throw error;}
+  state.preferences=preferences;
+  loadAi();updateAiStatus();showCapture();scheduleCloudBackup();activateView('assistant');
+  processChatQueue().catch(reportChatError);
+}});
+const setupButton=Object.assign(document.createElement('button'),{type:'button',className:'secondary',textContent:'Elegir modo de IA',onclick:()=>onboarding.open()});
+$('#aiSettings').append(setupButton);
+
+const capture=document.createElement('section');
+capture.className='chat-capture';capture.hidden=true;
+capture.setAttribute('aria-label','Datos del recordatorio antes de enviar');
+capture.innerHTML=`<p class="capture-transcript" hidden></p>${previewFields}`;
+$('#chatForm').before(capture);
+const captureFields=capture.querySelector('dl'),liveText=capture.querySelector('p');
+const syncCapture=()=>{capture.hidden=captureFields.hidden&&liveText.hidden;};
+const updateCapture=createPreview(captureFields,{loadModel:loadLocalModel,hideEmpty:true,drawn:syncCapture});
+captureFields.hidden=true;
+const chatInput=$('#chatInput');
+function showCapture(text=''){
+  liveText.hidden=!text;liveText.textContent=text?`Borrador de voz: ${text}`:'';
+  syncCapture();
+  updateCapture(state.preferences.assistantMode==='external'||latestAgendaDraftEntry(state.chat)?'':text||chatInput.value);
+}
+chatInput.addEventListener('input',()=>showCapture());
 const voiceUi=setupVoiceUi({
   form:$('#transcriptionSettings'),mic:$('#recordAudio'),input:$('#chatInput'),storage,preferences:()=>state.preferences,
   apiSettings:()=>({
@@ -498,8 +637,9 @@ const voiceUi=setupVoiceUi({
     endpoint:state.ai.transcriptionEndpoint||$('#transcriptionEndpoint').value.trim(),
     model:state.ai.transcriptionModel||$('#transcriptionModel').value.trim()
   }),
-  permitMic:requestMicrophonePermission,icon,toast
+  permitMic:requestMicrophonePermission,icon,toast,practice:onboarding.practice,partial:showCapture
 });
+onboarding.cancelVoice=()=>voiceUi.cancel(onboarding.practice);
 voiceUi.restoreBenchmarks(initial.voiceBenchmarks);
 voiceUi.refresh();
 async function requestMicrophonePermission(){const plugin=globalThis.Capacitor?.Plugins?.MicrophonePermission;if(!plugin)return true;const result=await plugin.request();if(!result.granted)throw new Error('Permiso de micrófono denegado. Actívalo en los ajustes de la aplicación.');return true}
@@ -511,7 +651,7 @@ function reportChatError(error){
   toast('No se pudo guardar la respuesta. Intenta de nuevo.');
 }
 async function enqueueChatMessage(content,draftReply){
-  const message=queuedMessage(content);
+  const message=queuedMessage(content,undefined,undefined,deviceTimeZone());
   if(draftReply)message.draftReply=draftReply;
   state.chat.push(message);
   renderChat();
@@ -521,12 +661,11 @@ async function enqueueChatMessage(content,draftReply){
     renderChat();
     throw error;
   }
-  if(!navigator.onLine && !draftReply)toast('Sin conexión: mensaje pendiente de envío.');
   processChatQueue().catch(reportChatError);
 }
 async function submitDraftSuggestion(sourceId,option,value){
-  if(submittingDraftSuggestion || state.chat.some(message=>message.role==='user' && ['pending','sending'].includes(message.status)))return;
   const entry=latestAgendaDraftEntry(state.chat);
+  if(submittingDraftSuggestion || state.chat.some(message=>message.role==='user' && (message.status==='sending' || (message.status==='pending' && (navigator.onLine || !entry?.draft.local)))))return;
   const choice=entry?.sourceId===sourceId && resolveDraftSuggestion(entry.draft,option,value,suggestionContext());
   if(!choice){toast('Esa opción ya no está disponible. Elige otra.');renderChat();return}
   submittingDraftSuggestion=true;
@@ -538,23 +677,45 @@ async function processChatQueue(){
   processingChatQueue=true;
   try{
     while(true){
-      const pending=nextPendingMessage(state.chat);
-      if(!pending || !$('#lockOverlay').hidden || (!pending.draftReply && (!navigator.onLine || !state.ai.key)))break;
+      let pending=nextPendingMessage(state.chat);
+      if(!pending || !$('#lockOverlay').hidden)break;
+      let localPlan=await getLocalTurn(pending,{online:navigator.onLine});
+      if(!$('#lockOverlay').hidden)break;
+      if(!state.chat.includes(pending))continue;
+      const privateDraft=latestAgendaDraftEntry(state.chat,pending.id)?.draft?.local;
+      if(!localPlan && !privateDraft && !navigator.onLine && useExternalAssistant(state.preferences,state.ai)){
+        // A remote-only message stays queued, but a self-contained local query can still run.
+        for(const candidate of state.chat.slice(state.chat.indexOf(pending)+1)){
+          if(candidate.role!=='user' || candidate.status!=='pending')continue;
+          const plan=await getLocalTurn(candidate);
+          const candidateDraft=latestAgendaDraftEntry(state.chat,candidate.id)?.draft;
+          if(['tasks','notes','reply','choice','note-draft','note-reference','focus'].includes(plan?.kind) || (candidateDraft?.local && plan?.kind==='control')){
+            pending=candidate;localPlan=plan;break;
+          }
+        }
+        if(!localPlan){toast('Sin conexión: guardé el mensaje para enviarlo cuando vuelva Internet.');break}
+      }
+      if(!$('#lockOverlay').hidden)break;
+      if(!state.chat.includes(pending))continue;
+      const useRemote=!localPlan && !privateDraft && useExternalAssistant(state.preferences,state.ai) && navigator.onLine;
       pending.status='sending';
       delete pending.error;
       try{
         await saveChatQueue();
         renderChat();
-        const answer=await agent(historyThrough(state.chat,pending.id),pending);
+        if(!$('#lockOverlay').hidden){pending.status='pending';await saveChatQueue();break}
+        if(!state.chat.includes(pending))continue;
+        const answer=await agent(historyThrough(state.chat,pending.id),pending,localPlan,useRemote);
         const index=state.chat.indexOf(pending);
         if(index<0)continue;
         pending.status='sent';
-        state.chat.splice(index+1,0,{id:uid(),role:'assistant',content:answer,replyTo:pending.id,createdAt:new Date().toISOString()});
+        if(!useRemote)pending.localOnly=true;
+        state.chat.splice(index+1,0,{id:uid(),role:'assistant',content:answer,replyTo:pending.id,createdAt:new Date().toISOString(),...(pending.localOnly?{localOnly:true}:{})});
         await saveChatQueue();
         renderChat();
       }catch(error){
         if(!state.chat.includes(pending))continue;
-        const retryable=!pending.draftReply && isRetryableDeliveryError(error,navigator.onLine);
+        const retryable=useRemote && isRetryableDeliveryError(error,navigator.onLine);
         pending.status=retryable?'pending':'failed';
         pending.error=error.message||'No se pudo enviar.';
         await saveChatQueue();
@@ -569,18 +730,21 @@ $('#chatForm').onsubmit=async event=>{
   event.preventDefault();
   const input=$('#chatInput'),value=input.value,text=value.trim();
   if(!text)return;
+  voiceUi.cancel();
   input.value='';
+  showCapture();
   try{await enqueueChatMessage(text)}
-  catch(error){if(!input.value)input.value=value;reportChatError(error)}
+  catch(error){if(!input.value){input.value=value;showCapture();}reportChatError(error)}
 };
 $('#chatMessages').addEventListener('click',e=>{const button=e.target.closest('[data-retry-message]');if(!button)return;const message=state.chat.find(item=>item.id===button.dataset.retryMessage);if(!message)return;message.status='pending';delete message.error;saveChatQueue().then(()=>{renderChat();processChatQueue()})});
-addEventListener('online',()=>{toast('Conexión recuperada. Enviando mensajes pendientes…');processChatQueue()});
+addEventListener('online',()=>{updateAiStatus();processChatQueue().catch(reportChatError)});
+addEventListener('offline',()=>{updateAiStatus();renderChat()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderAssistantOverview();processChatQueue()}});
 $('#testAi').onclick=async()=>{state.ai=collectAiSettings();$('#settingsResult').textContent='Probando…';try{const m=await aiRequest([{role:'user',content:'Responde solamente: conexión correcta'}],false);$('#settingsResult').textContent=m.content||'Conexión correcta.'}catch(e){$('#settingsResult').textContent='Error: '+e.message}};
 const secureVault=()=>globalThis.Capacitor?.Plugins?.SecureVault;
 async function persistAiSettings(){const plugin=secureVault(),plain={...state.ai};if(plugin){await plugin.store({apiKey:plain.key||'',transcriptionKey:plain.transcriptionKey||''});delete plain.key;delete plain.transcriptionKey}await storage.saveSetting('ai',plain)}
 async function loadSecureKeys(){const plugin=secureVault();if(!plugin)return;const secrets=await plugin.read();state.ai.key=secrets.apiKey||state.ai.key||'';state.ai.transcriptionKey=secrets.transcriptionKey||state.ai.transcriptionKey||'';loadAi();updateAiStatus();processChatQueue()}
-async function refreshLockUi(){const plugin=secureVault();if(!plugin){$('#toggleAppLock').disabled=true;return}const status=await plugin.status();$('#lockStatus').textContent=status.enabled?'Bloqueo activado':'Bloqueo desactivado';$('#toggleAppLock').textContent=status.enabled?'Desactivar bloqueo':'Activar bloqueo';$('#lockOverlay').hidden=!status.enabled||status.unlocked;return status}
+async function refreshLockUi(){const plugin=secureVault();if(!plugin){$('#toggleAppLock').disabled=true;return}const status=await plugin.status();$('#lockStatus').textContent=status.enabled?'Bloqueo activado':'Bloqueo desactivado';$('#toggleAppLock').textContent=status.enabled?'Desactivar bloqueo':'Activar bloqueo';$('#lockOverlay').hidden=!status.enabled||status.unlocked;if(!$('#lockOverlay').hidden)onboarding.close();return status}
 async function unlockApplication(){const plugin=secureVault();if(!plugin)return;$('#securityResult').textContent='Esperando confirmación…';try{await plugin.authenticate();await loadSecureKeys();await refreshLockUi();$('#securityResult').textContent='Aplicación desbloqueada.';processChatQueue().catch(reportChatError)}catch(error){$('#securityResult').textContent=error.message||'No se pudo confirmar la identidad.'}}
 async function initSecurity(){const plugin=secureVault();if(!plugin)return;const status=await refreshLockUi();if(status.enabled&&!status.unlocked)await unlockApplication();else await loadSecureKeys()}
 $('#unlockApp').onclick=unlockApplication;$('#toggleAppLock').onclick=async()=>{const plugin=secureVault();if(!plugin)return toast('Esta función requiere la APK de Android.');try{const status=await plugin.status();if(status.enabled){if(!status.unlocked)await plugin.authenticate();await plugin.setEnabled({enabled:false});$('#securityResult').textContent='Bloqueo desactivado.'}else{await plugin.authenticate();await plugin.setEnabled({enabled:true});$('#securityResult').textContent='Bloqueo activado.'}await loadSecureKeys();await refreshLockUi()}catch(error){$('#securityResult').textContent=error.message||'No se pudo cambiar el bloqueo.'}};
@@ -606,4 +770,9 @@ $('#deleteAllData').onclick=async()=>{if(!confirm('¿Borrar todas las tareas, pe
 let nativeStatusBar;
 async function updateSystemBar(){if(!globalThis.Capacitor?.isNativePlatform?.())return;try{nativeStatusBar ||=globalThis.Capacitor?.Plugins?.StatusBar||(await import('@capacitor/status-bar')).StatusBar;const dark=document.documentElement.classList.contains('dark');await nativeStatusBar.setOverlaysWebView({overlay:true});await nativeStatusBar.setStyle({style:dark?'DARK':'LIGHT'});await nativeStatusBar.show()}catch(e){console.warn('No se pudo configurar la barra del sistema',e)}}
 async function initMobileUi(){let maximumHeight=Math.max(window.innerHeight,window.visualViewport?.height||0);const updateViewport=()=>{const visible=Math.round(window.visualViewport?.height||window.innerHeight);maximumHeight=Math.max(maximumHeight,window.innerHeight,visible);document.documentElement.style.setProperty('--visible-height',`${visible}px`);document.body.classList.toggle('keyboard-open',maximumHeight-visible>140);requestAnimationFrame(()=>{$('#chatMessages').scrollTop=$('#chatMessages').scrollHeight})};updateViewport();window.visualViewport?.addEventListener('resize',updateViewport);window.visualViewport?.addEventListener('scroll',updateViewport);window.addEventListener('orientationchange',()=>{maximumHeight=0;setTimeout(updateViewport,250)});if(!globalThis.Capacitor?.isNativePlatform?.())return;document.body.classList.add('native-platform');await updateSystemBar()}
-applyTheme(initial.theme);loadAi();renderAll();renderChat();initMobileUi();initNativeNotifications();updateDriveStatus();initSecurity().then(processChatQueue);if('serviceWorker'in navigator&&!globalThis.Capacitor?.isNativePlatform?.())navigator.serviceWorker.register('./sw.js');
+applyTheme(initial.theme);loadAi();renderAll();renderChat();initMobileUi();initNativeNotifications();updateDriveStatus();
+initSecurity().then(()=>{
+  if($('#lockOverlay').hidden&&shouldOfferSetup(state))onboarding.open();
+  return processChatQueue();
+}).catch(reportChatError);
+if('serviceWorker'in navigator&&!globalThis.Capacitor?.isNativePlatform?.())navigator.serviceWorker.register('./sw.js');

@@ -57,10 +57,17 @@ export function draftSuggestions(draft,{people=[],tasks=[],now=new Date()}={}) {
   const field=draft.missingField ?? (draft.candidateIds?.length || draft.awaitingPerson ? 'personName' : draft.unresolved);
   const task=tasks.find(item=>item.id===draft.args.id);
   if (field==='date') {
+    for(const date of new Set(draft.dateOptions??[])){
+      if(!isCalendarDate(date)||date<localDateKey(now))continue;
+      const label=new Intl.DateTimeFormat('es-MX',{dateStyle:'long'}).format(new Date(date+'T12:00'));
+      const time=draft.args.time ?? task?.time;
+      choices.push({id:'date-'+date,label,content:'El '+label,args:{date,...(time&&toDateTime({date,time})<=now?{aclarar:'time'}:{})}});
+    }
     for (const [offset,label] of [[0,'Hoy'],[1,'Mañana']]) {
       const day=new Date(now);
       day.setDate(day.getDate()+offset);
       const date=localDateKey(day);
+      if(choices.some(choice=>choice.id==='date-'+date))continue;
       const time=draft.args.time ?? task?.time;
       const elapsed=time && toDateTime({date,time})<=now;
       choices.push({id:'date-'+date,label,content:label,args:{date,...(elapsed ? {aclarar:'time'} : {})}});
@@ -94,6 +101,8 @@ export function draftSuggestions(draft,{people=[],tasks=[],now=new Date()}={}) {
       const label=clock.format(toDateTime({date,time}));
       choices.push({id:'time-'+time,label:label+(clashes(time)?' · Ya tienes una tarea':''),content:'A las '+label,args:{time}});
     }
+  } else if (field==='confirm') {
+    choices.push({id:'save-draft',label:'Guardar',content:'Guardar',args:{confirmLocal:true}});
   } else if (field==='conflict') {
     const date=draft.args.date ?? task?.date;
     const time=draft.args.time ?? task?.time;
@@ -103,6 +112,10 @@ export function draftSuggestions(draft,{people=[],tasks=[],now=new Date()}={}) {
       .map(value=>String(value).padStart(2,'0')+':'+minute);
     choices.push(...draftSuggestions({...draft,missingField:'time',preferredTimes,suggestedTimes:undefined},{people,tasks,now})
       .filter(choice=>choice.id.startsWith('time-') && choice.args.time!==time && !taskClashes(tasks,{id:task?.id,date,time:choice.args.time}).length).slice(0,3));
+  } else if (field==='personMeaning' && draft.personMeaning==='mother') {
+    choices.push({id:'meaning-yes',label:'Sí, mi mamá',content:'Sí, mi mamá',args:{confirmPersonMeaning:true}},
+      {id:'meaning-no',label:'No, otra persona',content:'No, otra persona',args:{aclarar:'personName'}},
+      {id:'unassigned',label:'Sin asignar',content:'Sin asignar',args:{personName:''}});
   } else if (field==='personName') {
     for (const [index,id] of (draft.candidateIds ?? []).entries()) {
       const contact=people.find(person=>person.id===id);
@@ -131,7 +144,8 @@ export function resolveDraftSuggestion(draft,id,value,context={}) {
   return {content,args:{date:value,...(elapsed ? {aclarar:'time'} : {})}};
 }
 
-export function prepareAgendaAction({ action, input, previousDraft, requestId, tasks, people, preferences = {}, now = new Date() }) {
+export function prepareAgendaAction({ action, input, previousDraft, requestId, tasks, people, preferences = {}, now = new Date(), local = false, personMeaning }) {
+  const localDraft=local || !!previousDraft?.local;
   const fields = action === 'actualizar_persona' ? personFields : taskFields;
   const args = {};
   for (const field of fields) if (Object.hasOwn(previousDraft?.args ?? {}, field)) args[field] = clean(previousDraft.args[field]);
@@ -143,10 +157,17 @@ export function prepareAgendaAction({ action, input, previousDraft, requestId, t
     : previousDraft?.unresolved && !Object.hasOwn(input,previousDraft.unresolved) ? previousDraft.unresolved : undefined;
   let awaitingPerson = !!previousDraft?.awaitingPerson && !Object.hasOwn(input,'personName');
   if (unresolved) delete args[unresolved];
-  const hold = (question, candidates = [], selectedPersonId, missingField) => ({
+  if (localDraft && previousDraft?.missingField==='confirm' && input.confirmLocal===true && action==='actualizar_tarea') {
+    const current=tasks.find(task=>task.id===args.id);
+    const previous=previousDraft.confirmedFrom;
+    if(!current || !previous || ['title','date','time','personId','completed'].some(field=>current[field]!==previous[field])) {
+      return { stale:true };
+    }
+  }
+  const hold = (question, candidates = [], selectedPersonId, missingField, wording) => ({
     draft: { action, args, requestId: origin, question, candidateIds: candidates.map(p => p.id),
       ...(selectedPersonId ? { selectedPersonId } : {}), ...(unresolved ? { unresolved } : {}),
-      ...(awaitingPerson ? { awaitingPerson:true } : {}), ...(missingField ? {missingField} : {}) },
+      ...(awaitingPerson ? { awaitingPerson:true } : {}), ...(missingField ? {missingField} : {}), ...(wording ? {wording} : {}), ...(localDraft ? {local:true} : {}) },
   });
   const waitForPerson = (question, candidates=[]) => {
     delete args.personName;
@@ -157,8 +178,17 @@ export function prepareAgendaAction({ action, input, previousDraft, requestId, t
   const creating = action === 'crear_tarea';
   const editingPerson = action === 'actualizar_persona';
   if (creating && tasks.some(task => task.id === origin)) return { alreadySaved: tasks.find(task => task.id === origin) };
+  if(creating && localDraft && (personMeaning==='mother'||previousDraft?.personMeaning==='mother')){
+    if(previousDraft?.personMeaning==='mother' && input.confirmPersonMeaning===true && Object.keys(input).length===1){
+      args.personName='mi mamá';
+    }else if(!Object.hasOwn(input,'personName') && unresolved!=='personName'){
+      const pending=hold('Cuando dijiste «mi ama», ¿te referías a «mi mamá»? Aún no guardé nada.',[],undefined,'personMeaning');
+      pending.draft.personMeaning='mother';
+      return pending;
+    }
+  }
   const existing = action === 'actualizar_tarea' ? tasks.find(task => task.id === args.id) : null;
-  if (action === 'actualizar_tarea' && !existing) return hold('¿Qué tarea quieres cambiar? Dime su nombre y, si puedes, su fecha.');
+  if (action === 'actualizar_tarea' && !existing) return hold('¿Qué tarea quieres cambiar? Dime su nombre y, si puedes, su fecha.',[],undefined,'task');
 
   let selected = unresolved !== 'personName' && !Object.hasOwn(input, 'personName') && previousDraft?.selectedPersonId
     ? people.find(person => person.id === previousDraft.selectedPersonId) : undefined;
@@ -193,7 +223,7 @@ export function prepareAgendaAction({ action, input, previousDraft, requestId, t
     }
     [selected] = matches;
   }
-  const wait = (question,field) => hold(question,[],selected?.id,field);
+  const wait = (question,field,wording) => hold(question,[],selected?.id,field,wording);
   if (editingPerson) {
     const changes = Object.fromEntries(personFields.filter(field => !['personName','personChoice'].includes(field) && Object.hasOwn(args,field)).map(field => [field,args[field]]));
     if (!Object.keys(changes).length) return wait(`¿Qué dato de ${selected.name} quieres cambiar?`);
@@ -207,7 +237,7 @@ export function prepareAgendaAction({ action, input, previousDraft, requestId, t
       title:'¿Qué título le pongo a la tarea?', date:'¿Para qué fecha quieres agendarla?',
       time:'¿A qué hora exacta quieres agendarla?', personName:'¿A qué persona te refieres? Dime su nombre o relación.'
     }[unresolved];
-    return hold(question,[],unresolved === 'personName' ? undefined : selected?.id,unresolved);
+    return hold(question,[],unresolved === 'personName' ? undefined : selected?.id,unresolved,unresolved);
   }
   const changes = Object.fromEntries(taskFields.filter(field => !['id','personName','personChoice'].includes(field) && Object.hasOwn(args,field)).map(field => [field,args[field]]));
   if (!creating && !Object.keys(changes).length && !Object.hasOwn(args,'personName') && !selected) return wait('¿Qué quieres cambiar de esa tarea?');
@@ -219,9 +249,11 @@ export function prepareAgendaAction({ action, input, previousDraft, requestId, t
   if (reopened) item.completed = false;
   const error = validateReminder(item, now, { previous: existing });
   if (error) {
-    if (error==='Escribe un título.') return wait('¿Qué título le pongo a la tarea?','title');
-    if (!item.date || error==='La fecha no es válida.') return wait('¿Para qué fecha quieres agendarla?','date');
-    if (!item.time || error==='La hora no es válida.' || error.includes('zona horaria')) return wait('¿A qué hora quieres agendarla?','time');
+    if (error==='Escribe un título.') return wait('¿Qué título le pongo a la tarea?','title','title');
+    if (!item.date) return wait('¿Para qué fecha quieres agendarla?','date','date');
+    if (error==='La fecha no es válida.') return wait('Ese día no existe en el calendario. ¿Qué fecha quieres usar?','date');
+    if (!item.time) return wait('¿A qué hora quieres agendarla?','time','time');
+    if (error==='La hora no es válida.' || error.includes('zona horaria')) return wait('Esa hora no es válida para ese día. ¿Qué otra hora quieres usar?','time');
     return wait('Esa fecha y hora ya pasaron. ¿En qué fecha y hora futuras quieres agendarla?','date');
   }
   if (typeof item.notes !== 'string' || !['low','medium','high'].includes(item.priority) ||
@@ -231,10 +263,17 @@ export function prepareAgendaAction({ action, input, previousDraft, requestId, t
     item.repeatDays.some(day => !Number.isInteger(day) || day < 0 || day > 6))) return wait('¿En qué días de la semana debe repetirse?');
   if (item.repeat === 'interval' && (!Number.isInteger(item.repeatInterval) || item.repeatInterval < 1 ||
     item.repeatInterval > 365 || !['days','weeks','months'].includes(item.repeatUnit))) return wait('¿Cada cuántos días, semanas o meses debe repetirse?');
+  const confirmedLocal=previousDraft?.missingField==='confirm' && input.confirmLocal===true && Object.keys(input).length===1;
+  const confirmingConflict=previousDraft?.missingField==='conflict' && input.confirmSchedule===item.date+'T'+item.time;
+  const withTarget = result => {
+    if(localDraft && existing)result.draft.confirmedFrom=Object.fromEntries(['title','date','time','personId','completed']
+      .filter(field=>existing[field]!==undefined).map(field=>[field,existing[field]]));
+    return result;
+  };
+  if(localDraft && !confirmedLocal && !confirmingConflict) return withTarget(wait(creating?'¿Guardamos este recordatorio?':'¿Guardamos este cambio?', 'confirm'));
   if (!existing || item.date!==existing.date || item.time!==existing.time) {
     const matches=taskClashes(tasks,item);
-    const confirmed=previousDraft?.missingField==='conflict' && input.confirmSchedule===item.date+'T'+item.time;
-    if (matches.length && !confirmed) {
+    if (matches.length && !confirmingConflict) {
       return wait(matches.length===1
         ? 'A esa hora ya tienes «'+matches[0].title+'». ¿Mantenemos el horario o prefieres otro?'
         : 'A esa hora ya tienes '+matches.length+' tareas. ¿Mantenemos el horario o prefieres otro?','conflict');

@@ -16,6 +16,13 @@ test('procesa la cola en orden y limita el historial al mensaje actual', () => {
   assert.deepEqual(historyThrough(chat,'m1'),[{role:'user',content:'Primero'}]);
 });
 
+test('los turnos locales no se envían en el historial de una consulta posterior', () => {
+  const chat=[{id:'1',role:'user',content:'Busca una nota privada',localOnly:true},
+    {id:'2',role:'assistant',content:'Resultado privado',localOnly:true},
+    {id:'3',role:'user',content:'Consulta remota'}];
+  assert.deepEqual(historyThrough(chat,'3'),[{role:'user',content:'Consulta remota'}]);
+});
+
 test('distingue errores de red de errores permanentes', () => {
   assert.equal(isRetryableDeliveryError(new TypeError('Failed to fetch'),true),true);
   assert.equal(isRetryableDeliveryError(new Error('Llave inválida'),true),false);
