@@ -209,11 +209,12 @@ public class LocalVoicePlugin extends Plugin {
             if (activeJob != 0) { call.reject("Ya hay una transcripción o prueba en curso.", "BUSY"); return; }
             if (!installed(model)) { call.reject("Descarga primero el modelo en Ajustes.", "MISSING"); return; }
             if (!enoughMemory(model, memory())) { call.reject("No hay suficiente memoria libre para este modelo.", "MEMORY"); return; }
+            if (!InferenceGate.slot.tryAcquire()) {call.reject("Espera a que termine la consulta de IA local.", "BUSY");return;}
             activeModel = model;
             long token = activeJob = nativeJob();
             try { compute.execute(() -> run(call, model, benchmark, token)); }
             catch (RejectedExecutionException error) {
-                activeJob = 0; activeModel = null; nativeFree(token);
+                activeJob = 0; activeModel = null; nativeFree(token); InferenceGate.slot.release();
                 call.reject("El transcriptor local no está disponible.");
             }
         }
@@ -247,7 +248,7 @@ public class LocalVoicePlugin extends Plugin {
         } catch (Exception failure) {
             error = failure instanceof IOException ? failure.getMessage() : "No se pudo procesar la grabación.";
         } finally {
-            synchronized (lock) { activeJob = 0; activeModel = null; nativeFree(token); }
+            synchronized (lock) { activeJob = 0; activeModel = null; nativeFree(token); InferenceGate.slot.release(); }
         }
         if (error == null) call.resolve(result); else call.reject(error, "LOCAL");
     }

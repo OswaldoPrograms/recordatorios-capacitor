@@ -56,7 +56,7 @@ try {
   await writeFile(manifestPath, manifest);
 
   await mkdir(javaPath, { recursive: true });
-  for (const file of ['AlarmPlugin.java','AlarmScheduler.java','AlarmReceiver.java','AlarmActionReceiver.java','AlarmService.java','AlarmActivity.java','BootReceiver.java','BackupStoragePlugin.java','SecureVaultPlugin.java','MicrophonePermissionPlugin.java','LocalVoicePlugin.java','LunaConnectPlugin.java'])
+  for (const file of ['AlarmPlugin.java','AlarmScheduler.java','AlarmReceiver.java','AlarmActionReceiver.java','AlarmService.java','AlarmActivity.java','BootReceiver.java','BackupStoragePlugin.java','SecureVaultPlugin.java','MicrophonePermissionPlugin.java','LocalVoicePlugin.java','LocalLanguagePlugin.java','LunaConnectPlugin.java'])
     await cp(`native/android/${file}`, `${javaPath}/${file}`);
   await mkdir('android/app/src/main/res/xml', { recursive: true });
   await cp('native/android/file_paths.xml', 'android/app/src/main/res/xml/file_paths.xml');
@@ -86,6 +86,10 @@ try {
   }
   if(!activity.includes('registerPlugin(LunaConnectPlugin.class)')){
     activity=activity.replace('registerPlugin(LocalVoicePlugin.class);','registerPlugin(LocalVoicePlugin.class);\n        registerPlugin(LunaConnectPlugin.class);');
+    await writeFile(mainActivityPath,activity);
+  }
+  if (!activity.includes('registerPlugin(LocalLanguagePlugin.class)')) {
+    activity=activity.replace('registerPlugin(LocalVoicePlugin.class);','registerPlugin(LocalVoicePlugin.class);\n        registerPlugin(LocalLanguagePlugin.class);');
     await writeFile(mainActivityPath,activity);
   }
   const gradlePath = 'android/app/build.gradle';
@@ -122,7 +126,8 @@ try {
   for (const file of ['CMakeLists.txt', 'luna_voice.cpp']) await cp(`native/android/cpp/${file}`, `${cppPath}/${file}`);
   await cp(`${whisperPath}/LICENSE`, `${voiceAssets}/WHISPER-CPP-LICENSE.txt`);
   for (const file of ['OPENAI-WHISPER-LICENSE.txt', 'benchmark-es.pcm']) await cp(`native/android/cpp/${file}`, `${voiceAssets}/${file}`);
-  console.log('Alarmas, icono y transcriptor local de Luna configurados en Android.');
+  await import('./build-language.mjs');
+  console.log('IA local, alarmas, icono y transcriptor local de Luna configurados en Android.');
 } catch (error) {
   console.error('No se pudo configurar Android:', error.message);
   console.error('Primero genera Android con: npm run cap:add:android');
