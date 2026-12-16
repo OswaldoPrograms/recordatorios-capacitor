@@ -1,20 +1,9 @@
-import { classify, unpack } from './luna-intents-runtime.js';
 import { isCalendarDate, localDateKey, weekRange } from './reminders.js';
 import { normalizeLocalChat, planClarification } from './local-clarifications.js';
 import { planCalendarTurn } from './calendar-context.js';
 import { planContextFollowup, planTaskChoices } from './local-followup.js';
 import { ambiguousTimeChoices } from './agenda-drafts.js';
 import { findPeople } from './people.js';
-
-const modelUrl = new URL('./luna-intents.bin', import.meta.url);
-let cachedModel;
-export function loadLocalModel() {
-  cachedModel ??= fetch(modelUrl).then(async response => {
-    if (!response.ok) throw new Error('No se encontró el modelo local.');
-    return unpack(new Uint8Array(await response.arrayBuffer()));
-  }).catch(error => { cachedModel = undefined; throw error; });
-  return cachedModel;
-}
 
 // Keep string offsets (and accents) when taking titles, searches and contact names from the message.
 const fold = value => value.replace(/\p{L}/gu, letter=>letter.normalize('NFD').replace(/\p{M}/gu,'')).toLowerCase();
@@ -127,7 +116,7 @@ export function localDraftControl(text,draft) {
   return draft.action.endsWith('_tarea') && draft.missingField==='personName' && /^(?:sin asignar|sin persona|sin responsable)$/.test(value);
 }
 
-export function planLocalTurn(net,text,{draft,tasks=[],notes=[],people=[],reference=new Date(),choices,focus}={}) {
+export function planLocalTurn(text,{draft,tasks=[],notes=[],people=[],reference=new Date(),choices,focus}={}) {
   if(typeof text!=='string' || text.length>500)return null;
   const normalized=normalizeLocalChat(text);
   let raw=strip(normalized), value=fold(raw);
@@ -149,11 +138,9 @@ export function planLocalTurn(net,text,{draft,tasks=[],notes=[],people=[],refere
     const corrected=raw.match(/^(?:no,?\s+)?(?:con|(?:me )?refiero a|es)\s+([\p{L} .'-]{1,60})$/iu);
     if(corrected&&!/\b(?:y|no|si|para|pero|manana|luego)\b/.test(fold(corrected[1])))return resume({personName:corrected[1].trim()});
   }
-  const guess=classify(net,normalized);
   const readValue=value.replace(/^recuerdas que /,'me recuerdas que ');
 
-  if(!unsafeRead.test(value) && /^(?:(?:mis )?(?:tareas|recordatorios|pendientes)|(?:dame|muestra(?:me)?|lista|ensena(?:me)?)(?: las| los| mis)? (?:tareas|recordatorios|pendientes)|(?:(?:me recuerdas |recuerdame )?que (?:tareas|recordatorios|pendientes) tengo|(?:me recuerdas |recuerdame )?que tengo(?: pendiente)?))(?: (?:pendientes|completad[ao]s|terminad[ao]s))?(?: (?:para |de )?(?:hoy|manana|pasado manana|esta semana|de la semana))?$/.test(readValue)
-      && ['consultar','aclarar'].includes(guess.intent)) {
+  if(!unsafeRead.test(value) && /^(?:(?:mis )?(?:tareas|recordatorios|pendientes)|(?:dame|muestra(?:me)?|lista|ensena(?:me)?)(?: las| los| mis)? (?:tareas|recordatorios|pendientes)|(?:(?:me recuerdas |recuerdame )?que (?:tareas|recordatorios|pendientes) tengo|(?:me recuerdas |recuerdame )?que tengo(?: pendiente)?))(?: (?:pendientes|completad[ao]s|terminad[ao]s))?(?: (?:para |de )?(?:hoy|manana|pasado manana|esta semana|de la semana))?$/.test(readValue)) {
     const status=/\b(?:completad[ao]s|terminad[ao]s)\b/.test(value)?'completed':/\bpendientes?\b/.test(value)?'pending':'all';
     const day=value.match(/(?:pasado manana|hoy|manana)$/)?.[0];
     const date=day && dateFrom(day,reference);
@@ -161,7 +148,7 @@ export function planLocalTurn(net,text,{draft,tasks=[],notes=[],people=[],refere
     const range=week ? {dateFrom:week.start,dateTo:week.end} : date ? {dateFrom:date,dateTo:date} : {};
     return {kind:'tasks',args:{...range,status}};
   }
-  if(!unsafeRead.test(value) && guess.intent==='buscar_nota'){
+  if(!unsafeRead.test(value)){
     const match=value.match(/^(?:(?:busca(?:me)?|encuentra|localiza|muestra(?:me)?|abre|ensena(?:me)?|consulta|lee(?:me)?|revisa|dame|halla|trae) (?:(?:la|una|las|los|el|mis|mis ultimas) )?(?:notas?|apuntes?|anotaciones|no ta)(?: (?:de|del|sobre|acerca de|que dice|que habla de|que menciona|donde guarde) )?|(?:que (?:anote|escribi)|(?:busca|rastrea) (?:solo )?en mis (?:notas|apuntes))(?: sobre)?\s+)(.*)$/);
     if(match){
       const query=raw.slice(match[0].length-match[1].length).trim();
@@ -213,7 +200,7 @@ export function planLocalTurn(net,text,{draft,tasks=[],notes=[],people=[],refere
       if(id)args={id};
     } else if(field==='personName' && raw.length<=70 && /^(?:(?:es|con|asigna a) )?[\p{L} .'’-]+$/u.test(raw)) {
       const personName=raw.replace(/^(?:es|con|asigna a)\s+/i,'');
-      if(findPeople(people,personName,{allowEmpty:false}).length || !['crear','reagendar','consultar','buscar_nota'].includes(guess.intent))args={personName};
+      if(findPeople(people,personName,{allowEmpty:false}).length || (!create.test(value)&&!reschedule.test(value)&&!/[?¿]/.test(text)&&!/^(?:busca|dime|muestra|consulta|que|cuando|donde|tareas|pendientes|recordatorios|notas|cancela|guarda|confirmo|gracias|hola)\b/.test(value)&&personName.trim().split(/\s+/).length<=5))args={personName};
     } else if(field==='title' && !draft.local && raw.length<=120 && /^(?:titulo|se llama)[:\s]+/i.test(value)) {
       args={title:raw.replace(/^[^:\s]+(?: llama)?[:\s]+/i,'')};
     } else if(field==='title' && raw.length<=120 && !/[?¿]/.test(text) && /^(?:llamar|pagar|revisar|entregar|enviar|comprar|buscar|ir|llevar|hacer|preparar|recoger|estudiar|visitar|imprimir|conciliar)\s/i.test(value)) {
@@ -222,9 +209,10 @@ export function planLocalTurn(net,text,{draft,tasks=[],notes=[],people=[],refere
     }
     return args ? {kind:'action',action:draft.action,args,resume:true} : null;
   }
-  const clearCreate=guess.intent==='aclarar' && /^(?:agendame|recuerdame|apuntame|programame)\s+/.test(value);
-  const writing=guess.intent==='crear'||clearCreate?create:guess.intent==='reagendar'?reschedule:null;
-  const command=writing && value.match(writing);
+  // A write needs an explicit command and still goes through draft confirmation.
+  if(/^(?:recuerdas?|recuerdame|recuerdes) (?:que|si|cuando|donde|como|cual|quien|cuanto)\b/.test(value) && /[?¿]/.test(text))return null;
+  const moving=value.match(reschedule);
+  const command=moving || value.match(create);
   if(!command || /^(?:que|como|cuando|si|cual)\b/.test(value.slice(command[0].length)) && !/^que (?:debo|tengo que|hay que)\s/.test(value.slice(command[0].length)))return null;
   let rest=raw.slice(command[0].length).trim();
   const obligation=fold(rest).match(/^que (?:debo|tengo que|hay que)\s+/);
@@ -234,8 +222,12 @@ export function planLocalTurn(net,text,{draft,tasks=[],notes=[],people=[],refere
   if(!parsed)return null;
   ({rest}=parsed);
   const {args}=parsed;
-  if(guess.intent==='reagendar'){
+  if(moving){
     const id=lookupTask(tasks,rest);
+    // "Cambia el color" and "pásame el número" do not imply a schedule change.
+    if(!id&&!args.date&&!args.time&&!parsed.ambiguousTime
+      && /^(?:cambia|pasa|mueve)/.test(value)
+      && !/\b(?:tarea|cita|recordatorio|evento|horario|fecha|hora|junta|reunion)\b/.test(value))return null;
     if(id)args.id=id;
     if(!args.date && !args.time)args.aclarar=parsed.ambiguousTime?'time':'date';
     if(args.date && !args.time)args.aclarar='time';

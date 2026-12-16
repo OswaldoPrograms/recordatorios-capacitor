@@ -11,18 +11,16 @@ import { historyThrough, historyTimeReferences } from '../src/chat-queue.js';
 import { localDraftControl, planLocalTurn } from '../src/local-assistant.js';
 import { describeMessageTime } from '../src/calendar-context.js';
 import { latestChoiceContext, latestReferenceFocus, makeReferenceFocus } from '../src/local-followup.js';
-import { unpack } from '../src/luna-intents-runtime.js';
 
 // Run the production tool definitions and chat loop without the Android DOM or a live AI provider.
 const source=readFileSync(new URL('../src/app.js',import.meta.url),'utf8');
 const agentSource=source.slice(source.indexOf('const tools=['),source.indexOf('function addMessage('));
-const model=unpack(readFileSync(new URL('../src/luna-intents.bin',import.meta.url)));
 function harness(replies) {
   const state={tasks:[],notes:[],people:[{id:'a',name:'Ana Pérez'},{id:'b',name:'Ana Díaz'}],chat:[],
     ai:{key:'test',model:'test',endpoint:'https://example.invalid'},preferences:{}};
   const requests=[],writes=[],alarms=[];
   const {agent,getLocalTurn}=runInNewContext(agentSource+'\n({agent,getLocalTurn})',{
-    ...drafts,...reminders,...assistantView,...repliesText,publicNote,searchNotes,state,localDraftControl,planLocalTurn,describeMessageTime,latestChoiceContext,latestReferenceFocus,makeReferenceFocus,historyTimeReferences,loadLocalModel:async()=>model,
+    ...drafts,...reminders,...assistantView,...repliesText,publicNote,searchNotes,state,localDraftControl,planLocalTurn,describeMessageTime,latestChoiceContext,latestReferenceFocus,makeReferenceFocus,historyTimeReferences,
     fetch:async(_url,opts)=>{
       requests.push(JSON.parse(opts.body));
       assert.ok(replies.length,'El proveedor recibió una llamada inesperada.');

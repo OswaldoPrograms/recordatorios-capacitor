@@ -1,14 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { resolveCalendarDate, describeMessageTime } from '../src/calendar-context.js';
 import { planLocalTurn } from '../src/local-assistant.js';
 import { latestChoiceContext } from '../src/local-followup.js';
-import { unpack } from '../src/luna-intents-runtime.js';
 
-const model=unpack(readFileSync(new URL('../src/luna-intents.bin',import.meta.url)));
 const ref=new Date(2026,11,14,17,25);
-const plan=(s,options={})=>planLocalTurn(model,s,{reference:ref,...options});
+const plan=(s,options={})=>planLocalTurn(s,{reference:ref,...options});
 
 test('el huso registrado mantiene fecha, mes, año y hora aunque cambie el día en UTC',()=>{
   const t=describeMessageTime({createdAt:'2026-12-15T01:25:03Z',timeZone:'America/Mexico_City'});

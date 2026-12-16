@@ -5,7 +5,7 @@ export const previewFields='<dl class="luna-capture-fields"><div><dt>Recordatori
 
 import { MODES } from './voice.js';
 
-export function createOnboarding({loadModel,presets,settings,save}){
+export function createOnboarding({presets,settings,save}){
   const dialog=document.createElement('dialog');
   dialog.className='luna-onboarding';
   dialog.setAttribute('aria-labelledby','luna-setup-title');
@@ -16,7 +16,7 @@ export function createOnboarding({loadModel,presets,settings,save}){
     <section data-step>
       <div class="setup-tabs"><button type="button" data-mode="local">Local</button><button type="button" data-mode="external">Externa</button></div>
       <div data-local>
-        <p>Recordatorios y consultas sin internet.</p>
+        <p>Comandos básicos sin internet.</p>
         <details><summary>Probar una frase</summary>
         <label>Tu frase<textarea rows="2" maxlength="500"></textarea></label>
         <button type="button" class="secondary" data-example>Usar ejemplo</button>
@@ -52,7 +52,7 @@ export function createOnboarding({loadModel,presets,settings,save}){
   const $=sel=>dialog.querySelector(sel), all=sel=>[...dialog.querySelectorAll(sel)];
   const field=name=>$('[name="'+name+'"]'), value=name=>field(name).value.trim();
   for(const k of ['defaultPriority','defaultReminderMinutes'])field(k).innerHTML=document.getElementById(k).innerHTML;
-  const error=$('[data-error]'),input=$('textarea'),update=createPreview($('[data-preview]'),{loadModel});
+  const error=$('[data-error]'),input=$('textarea'),update=createPreview($('[data-preview]'));
   const back=$('[data-back]'),go=$('[data-go]'),download=$('[data-get]'),modelInfo=$('[data-model-info]');
   let step=0,mode='local',busy=false,status,transfer;
   const voice=field('voiceMode');

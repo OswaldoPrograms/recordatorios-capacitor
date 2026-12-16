@@ -10,8 +10,8 @@ export function useExternalAssistant(preferences,ai){
   return preferences.assistantMode!=='local' && !!ai.key;
 }
 
-export function previewReminder(model,text,reference=new Date()){
-  const plan=planLocalTurn(model,text,{reference});
+export function previewReminder(text,reference=new Date()){
+  const plan=planLocalTurn(text,{reference});
   if(plan?.kind!=='action'||plan.action!=='crear_tarea'||plan.resume)return null;
   const {title,date,time,aclarar}=plan.args;
   return [
@@ -21,9 +21,8 @@ export function previewReminder(model,text,reference=new Date()){
   ];
 }
 
-export function createPreview(root,{loadModel,hideEmpty=false,drawn=()=>{}}){
+export function createPreview(root,{hideEmpty=false,drawn=()=>{}}={}){
   const fields=[...root.querySelectorAll('dd')];
-  let version=0;
   function draw(values){
     fields.forEach((field,index)=>{
       field.textContent=values?.[index]||'—';
@@ -32,11 +31,12 @@ export function createPreview(root,{loadModel,hideEmpty=false,drawn=()=>{}}){
     if(hideEmpty)root.hidden=!values?.some(Boolean);
     drawn();
   }
-  return async function update(text,reference=new Date()){
-    const request=++version;
-    if(!text?.trim()){draw(null);return;}
-    let result;
-    try{result=previewReminder(await loadModel(),text,reference);}catch{}
-    if(request===version)draw(result);
+  return function update(text,reference=new Date()){
+    let result=null;
+    if(text?.trim()){
+      try{result=previewReminder(text,reference)}
+      catch{ /* An incomplete dictation should clear the previous preview. */ }
+    }
+    draw(result);
   };
 }

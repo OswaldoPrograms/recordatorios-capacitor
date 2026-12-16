@@ -1,14 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { planLocalTurn } from '../src/local-assistant.js';
-import { unpack } from '../src/luna-intents-runtime.js';
 import { prepareAgendaAction } from '../src/agenda-drafts.js';
 
-const model=unpack(readFileSync(new URL('../src/luna-intents.bin',import.meta.url)));
 const reference=new Date(2098,11,15,10);
 const nextDay='2098-12-16';
-const run=(text,draft)=>planLocalTurn(model,text,{reference,draft});
+const run=(text,draft)=>planLocalTurn(text,{reference,draft});
 
 test('consulta de sólo lectura: mantiene las 2 horas, y respeta hora explícita',()=>{
   for(const [phrase,times] of [
@@ -114,9 +111,9 @@ test('la orden de tomar nota conserva el contenido sin transformarlo en una alar
 test('calcula el aviso sólo con una coincidencia futura exacta y conserva el cambio de día',()=>{
   const phrase='Avísame una hora antes del concierto';
   const event={id:'1',title:'Concierto',date:nextDay,time:'00:30'};
-  const plan=planLocalTurn(model,phrase,{reference,tasks:[event]});
+  const plan=planLocalTurn(phrase,{reference,tasks:[event]});
   assert.deepEqual(plan.args,{title:'Aviso: Concierto',date:'2098-12-15',time:'23:30'});
-  const both=planLocalTurn(model,phrase,{reference,tasks:[event,{...event,id:'2',time:'17:00'}]});
+  const both=planLocalTurn(phrase,{reference,tasks:[event,{...event,id:'2',time:'17:00'}]});
   assert.equal(both.kind,'reply');
   assert.match(both.text,/única coincidencia/);
 });

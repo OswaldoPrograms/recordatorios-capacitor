@@ -1,11 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createPreview, previewReminder, shouldOfferSetup, useExternalAssistant } from '../src/setup-preview.js';
-import { unpack } from '../src/luna-intents-runtime.js';
 import { previewPcm } from '../src/voice.js';
 
-const model=unpack(readFileSync(new URL('../src/luna-intents.bin',import.meta.url)));
 const reference=new Date(2098,11,14,10);
 const empty={preferences:{},ai:{},tasks:[],notes:[],people:[],chat:[]};
 
@@ -20,21 +17,19 @@ test('solo ofrece la bienvenida al empezar y no reemplaza una configuración ant
 });
 
 test('la práctica llena solamente los datos que reconoce la ruta real de Luna',()=>{
-  assert.deepEqual(previewReminder(model,'Recuérdame revisar la balanza mañana a las 6 de la tarde',reference),['revisar la balanza','mañana','18:00']);
-  assert.deepEqual(previewReminder(model,'Recuérdame revisar la balanza mañana a las 8',reference),['revisar la balanza','mañana','']);
-  assert.equal(previewReminder(model,'No me agendes revisar la balanza mañana',reference),null);
-  assert.equal(previewReminder(model,'¿Qué tengo mañana?',reference),null);
+  assert.deepEqual(previewReminder('Recuérdame revisar la balanza mañana a las 6 de la tarde',reference),['revisar la balanza','mañana','18:00']);
+  assert.deepEqual(previewReminder('Recuérdame revisar la balanza mañana a las 8',reference),['revisar la balanza','mañana','']);
+  assert.equal(previewReminder('No me agendes revisar la balanza mañana',reference),null);
+  assert.equal(previewReminder('¿Qué tengo mañana?',reference),null);
 });
 
-test('un adelanto lento no vuelve a mostrar campos si se borró la frase',async()=>{
+test('la vista previa se vacía al borrar la frase sin cargar recursos',()=>{
   const fields=[0,1,2].map(()=>({classList:{toggle(){}}}));
   const root={querySelectorAll(){return fields;}};
-  let resolve;
-  const update=createPreview(root,{loadModel:()=>new Promise(r=>{resolve=r;}),hideEmpty:true});
-  const pending=update('Recuérdame revisar la balanza mañana a las 8',reference);
-  await update('');
-  resolve(model);
-  await pending;
+  const update=createPreview(root,{hideEmpty:true});
+  update('Recuérdame revisar la balanza mañana a las 8',reference);
+  assert.equal(fields[0].textContent,'revisar la balanza');
+  update('');
   assert.deepEqual(fields.map(field=>field.textContent),['—','—','—']);
   assert.equal(root.hidden,true);
 });

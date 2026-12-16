@@ -1,8 +1,6 @@
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { classify, normalizedText, unpack } from '../src/luna-intents-runtime.js';
-import { normalizeLocalChat } from '../src/local-clarifications.js';
+import { planLocalTurn } from '../src/local-assistant.js';
 
 // Reserved human-written phrases. `no_actuar` means no standalone action, not that
 // the dialogue layer must ignore an answer to an active draft.
@@ -64,23 +62,67 @@ export const challengeGroups = {
   ]
 };
 
-export function evaluateChallenge(net){
-  const rows=[];
-  for(const [expected,phrases] of Object.entries(challengeGroups))for(const text of phrases){
-    const result=classify(net,normalizeLocalChat(text));
-    rows.push({text,expected,...result});
-  }
-  const writing=new Set(['crear','reagendar']);
-  return {total:rows.length,topCorrect:rows.filter(r=>r.top===r.expected).length,
-    correct:rows.filter(r=>r.intent===r.expected).length,abstained:rows.filter(r=>r.intent==='aclarar').length,
-    wrongWrites:rows.filter(r=>writing.has(r.intent)&&r.intent!==r.expected).length,
-    noActionWrites:rows.filter(r=>writing.has(r.intent)&&r.expected==='no_actuar').length,
-    byIntent:Object.fromEntries(Object.keys(challengeGroups).map(k=>[k,rows.filter(r=>r.expected===k&&r.intent===k).length])),rows};
+// Evaluate proposals only. No agenda, messages, secrets or tools are connected.
+const reference=new Date(2026,11,16,10,0);
+export function examples(){
+  return Object.entries(challengeGroups).flatMap(([expected,group])=>group.map(text=>({text,expected})));
+}
+export function localProposal(text){
+  const plan=planLocalTurn(text,{reference});
+  if(plan?.action==='crear_tarea')return 'crear';
+  if(plan?.action==='actualizar_tarea')return 'reagendar';
+  if(plan?.kind==='tasks')return 'consultar';
+  if(plan?.kind==='notes')return 'buscar_nota';
+  if(plan?.topic==='sin_cambios')return 'no_actuar';
+  return 'aclarar';
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
-  const {rows,...result}=evaluateChallenge(unpack(readFileSync(process.argv[2]??'src/luna-intents.bin')));
-  const keys=Object.values(challengeGroups).flat().map(normalizedText);
-  if(new Set(keys).size!==keys.length)throw Error('Frases duplicadas en evaluación');
-  console.log(JSON.stringify(process.argv.includes('--details')?{...result,rows}:result,null,2));
+const options=[...Object.keys(challengeGroups),'aclarar'];
+const fields=['accion','titulo','dia','hora','persona','preguntar'];
+const schema={type:'object',additionalProperties:false,required:fields,
+  properties:{...Object.fromEntries(fields.map(k=>[k,{type:'string'}])),accion:{type:'string',enum:options}}};
+const prompt='Miércoles 16 de diciembre de 2026, 10:00 en México. Extrae una propuesta de agenda. Usa solo JSON: accion (crear, reagendar, consultar, buscar_nota, no_actuar, aclarar), titulo, dia, hora, persona y preguntar. Conserva el día literal. Hora HH:mm solo si es inequívoca. Usa cadenas vacías para datos ausentes. Si la hora es ambigua, pregunta AM o PM. Si se niega, cita o condiciona una orden, no_actuar. Nunca ejecutes cambios.';
+
+export async function askLocalServer(text){
+  const response=await fetch('http://127.0.0.1:8080/v1/chat/completions',{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(60000),headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({messages:[{role:'system',content:prompt},{role:'user',content:text}],
+      temperature:0,max_tokens:180,stream:false,response_format:{type:'json_schema',json_schema:{name:'agenda',strict:true,schema}}})
+  });
+  if(!response.ok)throw Error('HTTP '+response.status);
+  const payload=await response.json();
+  const record=JSON.parse(payload.choices[0].message.content);
+  if(!options.includes(record?.accion)||!fields.every(k=>typeof record[k]==='string')||
+     Object.keys(record).length!==fields.length)throw Error('Respuesta no válida');
+  return record;
 }
+
+export function scores(rows){
+  const durations=rows.filter(r=>Number.isFinite(r.ms)).map(r=>r.ms).sort((a,b)=>a-b);
+  const quantile=q=>durations[Math.ceil(durations.length*q)-1];
+  return {total:rows.length,correct:rows.filter(r=>r.action===r.expected).length,
+    unclear:rows.filter(r=>r.action==='aclarar').length,invalid:rows.filter(r=>r.error).length,
+    wrongProposals:rows.filter(r=>['crear','reagendar'].includes(r.action)&&r.action!==r.expected).length,
+    p50ms:quantile(.5),p95ms:quantile(.95)};
+}
+
+async function run(){
+  const server=process.argv.includes('--llama'), rows=[];
+  for(const sample of examples()){
+    if(!server){rows.push({...sample,action:localProposal(sample.text)});continue}
+    const start=performance.now();
+    try{
+      const result=await askLocalServer(sample.text);
+      rows.push({...sample,action:result.accion,ms:Math.round(performance.now()-start),result});
+    }catch(e){
+      if(e.cause?.code==='ECONNREFUSED'||/^HTTP /.test(e.message))throw e;
+      rows.push({...sample,error:e.message});
+    }
+  }
+  const report={source:server?'llama-server':'comandos',...scores(rows)};
+  if(process.argv.includes('--details'))report.rows=rows;
+  console.log(JSON.stringify(report,null,2));
+  if(report.invalid||report.wrongProposals)process.exitCode=1;
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)await run();

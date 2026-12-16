@@ -63,46 +63,30 @@ En **Ajustes > Configuración rápida** puedes exportar o importar un archivo pr
 
 ## Asistente local de Luna
 
-En el primer inicio puedes elegir IA local o externa. La práctica local es opcional y no guarda tareas. Puedes cambiar el modo en **Configuración > Asistente de IA**. La IA externa se usa con conexión; sin conexión, quedan disponibles las funciones locales. El modo local no envía mensajes al proveedor de chat, aunque esté configurado.
+En el primer inicio puedes elegir comandos locales o IA externa. La práctica local es opcional y no guarda tareas. Puedes cambiar el modo en **Ajustes > Configurar Luna**. La IA externa se usa con conexión; sin conexión, quedan disponibles las funciones locales. El modo local no envía mensajes al proveedor de chat, aunque esté configurado.
 
 En Android, un modelo de voz instalado permite mostrar avances del dictado local en fragmentos mientras grabas, si el dispositivo lo admite. Al detenerte, Luna transcribe la grabación completa y deja el texto editable. Los servicios de transcripción por API siguen respondiendo al terminar la grabación. La práctica no envía audio a ningún proveedor.
 
-El chat usa primero un modelo pequeño entrenado con frases sintéticas en español. Sin llave API puede listar tareas de hoy, mañana o esta semana, buscar notas y preparar o reagendar recordatorios sencillos. Prueba «Tareas de hoy», «Busca la nota de Excel» o «Recuérdame revisar la balanza mañana a las 17:00». En Android, si ya descargaste un modelo de voz, también puedes dictar estos comandos sin Internet.
+El modo local básico funciona con comandos explícitos, sin pesos ni inferencia de lenguaje. No hay un modelo generativo integrado. Sin llave API puede listar tareas de hoy, mañana o esta semana, buscar notas y preparar o reagendar recordatorios sencillos. Prueba «Tareas de hoy», «Busca la nota de Excel» o «Recuérdame revisar la balanza mañana a las 17:00». En Android, si ya descargaste un modelo de voz, también puedes dictar estos comandos sin Internet.
 
 Luna pide los datos faltantes y una confirmación explícita antes de guardar los borradores locales. Sólo reasigna una tarea por nombre si identifica una coincidencia exacta y única; si hay duda, no elige por ti. La IA configurada en Ajustes sigue disponible con conexión para solicitudes que el asistente local no resuelve, como peticiones compuestas o fechas complejas. Los turnos procesados localmente no se añaden al historial que se envía al proveedor de IA. Esto no modifica las opciones existentes de respaldo.
 
 Las referencias del chat también funcionan sin conexión. Tras consultar la agenda puedes preguntar «¿Y a qué hora era?», «¿Con quién era?» o decir «Muévela para mañana». Tras buscar una nota, puedes preguntar «¿Qué dice?». Luna conserva los identificadores de los resultados recientes en el orden mostrado y consulta el dato actualizado sólo si lo necesitas. Si hay varias coincidencias, pide elegir por nombre o número y conserva el horario que ya pediste. Para retomar un borrador usa «¿En qué quedamos?» o «Mejor pasado mañana».
 
-Las respuestas locales se redactan con los datos ya verificados: una frase para un resultado, una lista breve para varios y una pregunta concreta cuando falta un dato. Una propuesta indica cómo quedaría el recordatorio; la confirmación de guardado sólo aparece después de escribirlo en la agenda. Esta redacción no llama a ningún servicio ni cambia el modelo local.
+Las respuestas locales se redactan con los datos ya verificados: una frase para un resultado, una lista breve para varios y una pregunta concreta cuando falta un dato. Una propuesta indica cómo quedaría el recordatorio; la confirmación de guardado sólo aparece después de escribirlo en la agenda. Esta redacción no llama a ningún servicio.
 
-### Volver a entrenar el modelo
+### Comparación de modelos sin acceder a la agenda
 
-Con Node.js 18 o posterior, sin instalar dependencias:
-
-```bash
-node scripts/train-luna-intents.mjs train luna-intents.bin
-node scripts/train-luna-intents.mjs predict luna-intents.bin "Recuérdame revisar las pólizas mañana"
-```
-
-Para entrenar en línea, abre `notebooks/entrenar-luna.ipynb` en Google Colab con el entorno CPU y sube `scripts/train-luna-intents.mjs` y `src/luna-intents-runtime.js` en la primera celda. No necesitas GPU, llaves API ni datos de tu cuenta de Luna. En Colab utiliza frases ficticias o anonimizadas, no tus contactos ni respaldos. Para trabajar con información privada, entrena localmente.
-
-Para enseñar expresiones nuevas, añade ejemplos etiquetados en un JSON como este y vuelve a entrenar:
-
-```json
-[
-  { "text": "Luna, ponme revisar la balanza el jueves", "intent": "crear" },
-  { "text": "Pásame la revisión de la balanza para el lunes", "intent": "reagendar" },
-  { "text": "Te cuento que quizá revise la balanza el lunes", "intent": "no_actuar" }
-]
-```
+`node scripts/evaluate-luna-chat.mjs` comprueba la ruta básica con 90 frases fijas, sin datos del teléfono. La referencia es el miércoles 16 de diciembre de 2026, 10:00, hora local. Para contrastar un modelo de texto GGUF, inicia un servidor local **en otro terminal**:
 
 ```bash
-node scripts/train-luna-intents.mjs train luna-personalizado.bin ejemplos.json
+llama-server -m modelo.gguf --host 127.0.0.1 --port 8080 -c 2048 -t 2
+node scripts/evaluate-luna-chat.mjs --llama --details
 ```
 
-Usa un nombre de salida distinto para cada intento: `train` no sobrescribe modelos anteriores. Para actualizar intencionalmente el modelo incluido en la app, usa `node scripts/train-luna-intents.mjs refresh src/luna-intents.bin` y vuelve a compilar. El reporte distingue la intención más probable de las recomendaciones que pasan los filtros. Las frases de evaluación son sintéticas; reserva expresiones reales anonimizadas aparte para medir qué tan bien entiende a usuarios nuevos.
+Usa el mismo equipo y parámetros por modelo. Prueba LFM2.5-230M, 350M y 1.2B-Instruct (QAD-Q4_0). Las descargas no son parte del APK. El evaluador solo consulta la dirección de bucle local, sin herramientas ni historial. No lo conectes a un proxy externo. No se usa durante la operación de Luna.
 
-La ronda de chat amplía el entrenamiento con abreviaturas, dictado, negaciones, fechas imprecisas y frases que sólo tienen sentido como respuesta a un borrador. `node scripts/evaluate-luna-chat.mjs src/luna-intents.bin --details` puntúa un conjunto adicional de 90 frases excluidas del entrenamiento; sólo mide la intención, no si el chat puede realizar toda la operación. Los borradores, fechas y confirmaciones se verifican aparte con `npm test`.
+El resumen mide coincidencia de la operación, propuestas de escritura incorrectas, resultados inválidos y latencias de solicitudes válidas (mediana y percentil 95, en milisegundos). «aclarar» agrupa resultados sin una operación concreta. No equivale a precisión de la tarea completa: revisa en el detalle títulos, nombres, referencias de fecha y AM/PM. Prueba también conversaciones de varios turnos antes de elegir un modelo. El tiempo en PC no sustituye medir latencia y pico de memoria en Android con dictado y sin él.
 
 ## Probar en navegador
 

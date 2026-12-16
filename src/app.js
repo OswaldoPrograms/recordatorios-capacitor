@@ -12,7 +12,7 @@ import { agendaReply, draftReplyText, incompleteReply, noteContentReply, notesRe
 import { setupVoiceUi } from './voice-ui.js';
 import { createOnboarding, previewFields } from './onboarding.js';
 import { createPreview, shouldOfferSetup, useExternalAssistant } from './setup-preview.js';
-import { loadLocalModel, localDraftControl, planLocalTurn } from './local-assistant.js';
+import { localDraftControl, planLocalTurn } from './local-assistant.js';
 const $=(s)=>document.querySelector(s), $$=(s)=>[...document.querySelectorAll(s)];
 const icon=(name,weight='')=>`<i class="${weight==='fill'?'ph-fill':'ph'} ph-${name}" aria-hidden="true"></i>`;
 const KEYS={tasks:'recordatorios.v1',people:'recordatorios.people.v1',notes:'recordatorios.notes.v1',ai:'recordatorios.ai.v1',chat:'recordatorios.chat.v1',preferences:'recordatorios.preferences.v1',voiceBenchmarks:'recordatorios.voiceBenchmarks.v1'};
@@ -284,9 +284,8 @@ async function getLocalTurn(message,{online=false}={}){
   if(localDraftControl(message.content,draft))return {kind:'control'};
   if(online&&state.preferences.assistantMode==='external'&&state.ai.key&&!draft?.local)return null;
   try{
-    const model=await loadLocalModel();
-    return planLocalTurn(model,message.content,{draft,tasks:state.tasks,notes:state.notes,people:state.people,reference:messageReference(message),choices:latestChoiceContext(state.chat,message.id),focus:latestReferenceFocus(state.chat,message.id)});
-  }catch(error){console.warn('No se pudo iniciar el asistente local.', error);return null}
+    return planLocalTurn(message.content,{draft,tasks:state.tasks,notes:state.notes,people:state.people,reference:messageReference(message),choices:latestChoiceContext(state.chat,message.id),focus:latestReferenceFocus(state.chat,message.id)});
+  }catch(error){console.warn('No se pudo interpretar la solicitud local.', error);return null}
 }
 
 async function respondLocally(plan,message,draft){
@@ -653,7 +652,7 @@ function renderChat(){
 $('.chat-suggestions').onclick=e=>{const button=e.target.closest('[data-prompt]');if(!button)return;$('#chatInput').value=button.dataset.prompt;$('#chatForm').requestSubmit()};
 $('#newChat').onclick=()=>{if(state.chat.length&&!confirm('¿Iniciar un chat nuevo? Tus tareas, personas y notas no se eliminarán.'))return;voiceUi.cancel();state.chat=[];storage.saveChat([]).catch(console.error);scheduleCloudBackup();$('#chatMessages').replaceChildren();renderChat();toast('Nuevo chat iniciado')};
 $('#mobileNewChat').onclick=()=>$('#newChat').click();
-const onboarding=createOnboarding({loadModel:loadLocalModel,presets,settings:()=>state,save:async(ai,prefs)=>{
+const onboarding=createOnboarding({presets,settings:()=>state,save:async(ai,prefs)=>{
   await commitSettings({...state.ai,...ai},{...state.preferences,...prefs});
   loadAi();updateAiStatus();showCapture();scheduleCloudBackup();activateView('assistant');
   renderAssistantOverview();processChatQueue().catch(reportChatError);
@@ -668,7 +667,7 @@ capture.innerHTML=`<p class="capture-transcript" hidden></p>${previewFields}`;
 $('#chatForm').before(capture);
 const captureFields=capture.querySelector('dl'),liveText=capture.querySelector('p');
 const syncCapture=()=>{capture.hidden=captureFields.hidden&&liveText.hidden;};
-const updateCapture=createPreview(captureFields,{loadModel:loadLocalModel,hideEmpty:true,drawn:syncCapture});
+const updateCapture=createPreview(captureFields,{hideEmpty:true,drawn:syncCapture});
 captureFields.hidden=true;
 const chatInput=$('#chatInput');
 function showCapture(text=''){
