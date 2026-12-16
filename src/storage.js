@@ -17,6 +17,18 @@ const safeParse = (value, fallback) => {
 export function createWebStorage(keys, local = globalThis.localStorage) {
   return {
     kind: 'web',
+    async restoreSnapshot(data) {
+      const writes=Object.keys(TABLES).map(k=>[keys[k],JSON.stringify(data[k]||[])]);
+      for(const k of ['ai','preferences'])writes.push([keys[k],JSON.stringify(data[k])]);
+      writes.push(['recordatorios.theme',data.theme]);
+      const before=writes.map(([k])=>[k,local.getItem(k)]);
+      let done=0;
+      try{for(const [k,v] of writes){local.setItem(k,v);done++}}
+      catch(error){
+        for(const [k,v] of before.slice(0,done).reverse())v===null?local.removeItem(k):local.setItem(k,v);
+        throw error;
+      }
+    },
     async loadAll() {
       return {
         tasks: safeParse(local.getItem(keys.tasks), []),
@@ -131,6 +143,18 @@ export async function createAppStorage(keys, environment = globalThis) {
 
   return {
     kind: 'sqlite',
+    async restoreSnapshot(data) {
+      return enqueue(async()=>{
+        await importSnapshot(plugin,data);
+        try{await safetyCopy.restoreSnapshot(data)}
+        catch{
+          // Do not let recovery resurrect older rows in a newly emptied table.
+          for(const k of Object.keys(TABLES))environment.localStorage.removeItem(keys[k]);
+          return false;
+        }
+        return true;
+      });
+    },
     async loadAll() {
       return {
         tasks: await queryRows(plugin, TABLES.tasks),

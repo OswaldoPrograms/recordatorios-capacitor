@@ -1,4 +1,4 @@
-const CACHE = 'recordatorios-v3.26-connect-sync';
+const CACHE = 'recordatorios-v3.27-setup-trust';
 const ASSETS = ['./','index.html','styles.css','src/app.js','src/reminders.js','src/storage.js','src/people.js','src/notes.js','src/chat-queue.js','src/agenda-drafts.js','src/assistant-view.js','src/voice.js','src/voice-ui.js','src/local-assistant.js','src/luna-intents.bin','src/luna-intents-runtime.js','manifest.webmanifest','icons/icon.svg','node_modules/@phosphor-icons/web/src/regular/style.css','node_modules/@phosphor-icons/web/src/regular/Phosphor.woff2','node_modules/@phosphor-icons/web/src/fill/style.css','node_modules/@phosphor-icons/web/src/fill/Phosphor-Fill.woff2'];
 ASSETS.push('src/connect.js','src/local-clarifications.js','src/calendar-context.js','src/local-followup.js','src/assistant-replies.js','src/onboarding.js','src/setup-preview.js','src/voice-tap.js');
 self.addEventListener('install', (event) => event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())));

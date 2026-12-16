@@ -337,3 +337,35 @@ dialog::backdrop { background:#1b122b91; }
 .voice-model button { font-size:.78rem; padding:8px 10px; }
 .voice-model progress { grid-column:1/-1; width:100%; accent-color:var(--primary); }
 .voice-local [hidden] { display:none!important; }
+
+/* Configuración por pasos y selector de color del perfil. */
+.settings-card [hidden],.settings-disclosure [hidden]{display:none!important}
+.settings-card .check-option input[type=checkbox]{width:22px;height:22px;flex:none;accent-color:var(--primary)}
+.setup-launch{width:100%;margin:0 0 12px}
+.luna-setup-card,.luna-setup-card section{grid-template-columns:minmax(0,1fr)}
+.luna-setup-card header,.custom-color{display:flex;align-items:center;gap:10px}
+.luna-setup-card header small{margin-left:auto;color:var(--muted)}
+.luna-setup-card [data-close-setup]{font-size:24px;width:42px;height:42px;color:var(--muted)}
+.luna-setup-card [data-step]>div,.luna-setup-card details[open]>label{display:grid;gap:12px;min-width:0}
+.luna-setup-card details[open]>*+*{margin-top:10px}
+.luna-setup-card summary{color:var(--primary);cursor:pointer;padding:8px 0}
+.luna-setup-card [data-local] p,.luna-setup-card small{color:var(--muted)}
+.luna-setup-card label{display:grid;min-width:0;gap:5px}
+.luna-setup-card :is(input,select,textarea){min-width:0;max-width:100%;font-size:16px}
+.setup-meter{display:flex;gap:6px;margin-bottom:6px}
+.setup-meter i{height:4px;flex:1;border-radius:9px;background:var(--border)}
+.setup-meter i.done{background:var(--primary)}
+.luna-setup-card .setup-tabs{grid-template-columns:1fr 1fr;gap:4px!important;background:var(--surface-2);padding:4px;border-radius:16px}
+.setup-tabs button{min-height:44px;border:0;border-radius:12px;background:transparent;color:var(--text);font-weight:600}
+.setup-tabs button[aria-pressed=true]{background:var(--solid);color:var(--solid-ink)}
+.setup-actions{padding-top:6px}
+.setup-actions [data-go]{flex:1;min-height:46px}
+.person-colors{margin:0;border:0;padding:0;min-width:0;grid-column:1/-1}
+.person-colors legend{padding:0;font-weight:600}
+#personPalette{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));justify-items:center;gap:10px;padding:12px 0}
+#personPalette button,#personPreview{display:grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;border:1px solid #ffffff35;color:white;font-size:20px}
+#personPalette button[aria-pressed=true]{outline:2px solid var(--text);outline-offset:2px}
+.custom-color{border-top:1px solid var(--border);padding-top:10px}
+.custom-color label{flex:1}
+#personColor{width:50px;height:44px;padding:3px;cursor:pointer}
+#personPreview{font-size:15px;font-weight:700}

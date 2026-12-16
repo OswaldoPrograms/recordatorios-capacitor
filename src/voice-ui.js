@@ -9,7 +9,7 @@ const el = (tag,text) => Object.assign(document.createElement(tag),{textContent:
 const button = (label,action) => Object.assign(el('button',label),{type:'button',className:'secondary',onclick:action});
 const mb = bytes => (bytes/1e6).toLocaleString('es-MX',{maximumFractionDigits:1})+' MB';
 
-export function setupVoiceUi({form, mic, input, storage, preferences, apiSettings, permitMic, icon, toast, practice, partial=()=>{}}){
+export function setupVoiceUi({form, mic, input, storage, preferences, saveMode, apiSettings, permitMic, icon, toast, practice, partial=()=>{}}){
   const cap=globalThis.Capacitor;
   const android=cap?.getPlatform?.()==='android';
   const native=android ? cap.Plugins?.LocalVoice : null;
@@ -24,7 +24,7 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
     const option=el('option',name);option.value=id;modes.append(option);
   }
   label.append(modes);
-  const help=el('p',native ? 'En modo local el audio no sale del teléfono. Descarga primero un modelo.' : 'La transcripción local está disponible en la APK de Android.');
+  const help=el('p',native ? 'El dictado local funciona sin conexión.' : 'La transcripción local está disponible en la APK de Android.');
   const message=el('p','');message.setAttribute('role','status');
   const benchmark=button('Probar rendimiento',runBenchmark);
   const models=el('div','');models.className='voice-models';
@@ -45,6 +45,7 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
     return android && Object.hasOwn(MODES,mode) ? mode : 'api';
   }
   function draw(){
+    practice?.models?.(status,transfer);
     modes.value=currentMode();
     modes.disabled=!android;
     if(practice){
@@ -297,16 +298,16 @@ export function setupVoiceUi({form, mic, input, storage, preferences, apiSetting
     progress.value=received;
     state.textContent=`Descargando · ${Math.floor(received*100/progress.max)} %`;
     if(practice&&id==='tiny')practice.status(state.textContent);
+    practice?.progress?.(id,state.textContent);
   })).catch(()=>{});
   modes.onchange=async()=>{
-    const prefs=preferences();
-    prefs.voiceMode=modes.value;
-    try {await storage.saveSetting('preferences',{...prefs});}
-    catch {message.textContent='No se pudo recordar el modo seleccionado.';}
+    try {await saveMode(modes.value);}
+    catch {message.textContent='No se pudo guardar el modo.';}
+    finally{draw()}
   };
   draw();
   return {
-    refresh, draw,
+    refresh, draw, manageModel,
     restoreBenchmarks(saved){measurements=saved || {};draw();},
     cancel(target){if(session&&(!target||session.target===target))cancel(session);}
   };

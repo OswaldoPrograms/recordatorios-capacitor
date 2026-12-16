@@ -21,10 +21,28 @@ export function reviewTransfer(text, existing, now=new Date()) {
   });
 }
 
-export function setupConnect({disclosure,existing,accept,open,toast}) {
+const consent='connect.auto.v1', history='connect.accepted.v1';
+export function resetTrust(local=localStorage){
+  local.removeItem(consent);
+}
+export function rememberAccepted(items,local=localStorage){
+  const accepted=JSON.parse(local.getItem(history)||'{}');
+  const today=new Date();
+  for(const [id,due] of Object.entries(accepted))if(new Date(due)<=today)delete accepted[id];
+  for(const t of items)if(t.id?.startsWith('connect-'))accepted[t.id]=t.date+'T'+t.time;
+  local.setItem(history,JSON.stringify(accepted));
+}
+export function trustedBatch(text,existing,local=localStorage,now=new Date()){
+  if(local.getItem(consent)!=='yes'||local.getItem('connect.sync.enabled')!=='yes')return [];
+  const seen=JSON.parse(local.getItem(history)||'{}');
+  const tasks=readInbox(text,existing,now).filter(t=>!seen['connect-'+t.id]).slice(0,50);
+  if(!tasks.length)return [];
+  return reviewTransfer(JSON.stringify({format:'luna-connect/1',tasks}),existing,now).filter(r=>!r.issue).map(r=>r.item);
+}
+export function setupConnect({disclosure,existing,accept,open,toast,blocked=()=>false}) {
   const card=document.createElement('section');
   card.className='settings-card';
-  card.innerHTML='<p>Revisa las tareas antes de guardarlas. Se usa la hora local del teléfono.</p><div class="backup-actions"><button class="secondary" type="button">Elegir archivo de Luna Connect</button><input type="file" accept=".json,application/json" hidden></div><label>O pega el envío<textarea rows="2" maxlength="150000"></textarea></label><button type="button" class="secondary">Revisar</button><div role="status"></div><div class="entries"></div><button type="button" class="primary" hidden>Guardar seleccionadas</button>';
+  card.innerHTML='<p>Hora local del teléfono</p><div class="backup-actions"><button class="secondary" type="button">Elegir archivo de Luna Connect</button><input type="file" accept=".json,application/json" hidden></div><label>O pega el envío<textarea rows="2" maxlength="150000"></textarea></label><button type="button" class="secondary">Revisar</button><div role="status"></div><div class="entries"></div><button type="button" class="primary" hidden>Guardar seleccionadas</button>';
   document.querySelector('.appearance-card').before(card);
   const section=disclosure(card,'Luna Connect','Recibir tareas de la web');
   const [pick,review,save]=card.querySelectorAll('button');
@@ -67,7 +85,9 @@ export function setupConnect({disclosure,existing,accept,open,toast}) {
         try{
           const items=reviewTransfer(text,existing()).filter(r=>!r.issue&&selected.has(r.item.id)).map(r=>r.item);
           if(items.length!==selected.size)throw Error('Revisa otra vez: hay tareas vencidas o duplicadas.');
+          if(blocked())throw Error('Espera a que termine la restauración.');
           await accept(items);
+          try{rememberAccepted(items)}catch{resetTrust()}
           clear();box.value='';afterSave();result.textContent='Tareas guardadas: '+items.length;
         }catch(e){clear();result.textContent=e.message||'Revisa tu agenda antes de reintentar.'}
         finally{saving=false;review.disabled=pick.disabled=box.disabled=false}
@@ -77,15 +97,32 @@ export function setupConnect({disclosure,existing,accept,open,toast}) {
   const plugin=globalThis.Capacitor?.Plugins?.LunaConnect;
   if(!plugin||!globalThis.Capacitor.isNativePlatform?.())return ()=>{};
   const auto=document.createElement('div');
-  auto.innerHTML='<div class="backup-actions"><button type="button" class="primary">Vincular cuenta</button><button type="button" class="secondary">Actualizar</button><button type="button" class="secondary">Pausar</button></div><p class="form-help" role="status"></p><button type="button" class="secondary" hidden>Revisar propuestas</button>';
+  auto.innerHTML='<div class="backup-actions"><button type="button" class="primary">Vincular cuenta</button><button type="button" class="secondary">Actualizar</button><button type="button" class="secondary">Pausar</button></div><label class="check-option"><input type="checkbox" data-trust><span>Aceptar tareas automáticamente</span></label><p class="form-help" role="status"></p><button type="button" class="secondary" hidden>Revisar propuestas</button>';
   card.prepend(auto);
   const [link,refresh,pause,show]=auto.querySelectorAll('button');
   const info=auto.querySelector('p'), summary=section.querySelector('small');
-  const key='connect.sync.enabled';
+  const key='connect.sync.enabled', trust=auto.querySelector('[data-trust]');
+  let revision=0;
+  function revoke(){
+    revision++;resetTrust();trust.checked=false;entries=[];batch='';pendingShare='';clear();box.value='';display();
+  }
+  trust.onchange=()=>{
+    if(!trust.checked){resetTrust();return}
+    if(!enabled()||!unlocked()||blocked()||!confirm('¿Guardar sin preguntar las propuestas pendientes y futuras de Luna Connect? Los archivos y envíos compartidos siempre requieren confirmación.')){
+      trust.checked=false;return;
+    }
+    try{rememberAccepted(existing());localStorage.setItem(consent,'yes')}
+    catch{trust.checked=false;resetTrust();toast('No se pudo activar la confianza.');return}
+    if(batch&&origin==='Luna Connect'&&!box.value){clear();batch=''}
+    if(!list.childElementCount&&!box.value&&origin!=='Compartido')sync(false,true);
+    else info.textContent='Termina la revisión actual antes de actualizar.';
+  };
   let busy=false, ready=false, last=0, entries=[], origin='', batch='', pendingShare='';
   const unlocked=()=>ready&&!document.hidden&&document.querySelector('#lockOverlay').hidden;
   const enabled=()=>localStorage.getItem(key)==='yes';
   function display(){
+    trust.checked=enabled()&&localStorage.getItem(consent)==='yes';
+    trust.disabled=!enabled()||busy||saving;
     pause.hidden=!enabled();refresh.hidden=!enabled();
     link.textContent=enabled()?'Volver a vincular':'Vincular cuenta';
     const count=entries.length;
@@ -109,20 +146,35 @@ export function setupConnect({disclosure,existing,accept,open,toast}) {
   }
   show.onclick=present;
   pause.onclick=()=>{
-    localStorage.removeItem(key);entries=[];last=0;
+    localStorage.removeItem(key);resetTrust();entries=[];last=0;
     if(batch){clear();batch=''}
     display();info.textContent='Consulta automática pausada. La sesión web puede seguir abierta.';
   };
   async function sync(interactive=false,force=false){
-    if(!unlocked()||busy||saving||(!interactive&&!enabled()))return;
+    if(!unlocked()||busy||saving||blocked()||(!interactive&&!enabled()))return;
     if(!navigator.onLine){info.textContent='Sin conexión. Se consultará al volver a tener Internet.';return}
     if(!force&&(Date.now()-last<15000||list.childElementCount||origin==='Compartido'&&entries.length))return;
     if(force&&origin==='Compartido'&&entries.length&&!confirm('¿Sustituir el envío compartido por la bandeja web?'))return;
-    busy=link.disabled=refresh.disabled=pause.disabled=true;
+    if(interactive){resetTrust();trust.checked=false;entries=[];if(batch&&!box.value){clear();batch=''}}
+    const version=revision;
+    busy=trust.disabled=link.disabled=refresh.disabled=pause.disabled=true;
     last=Date.now();info.textContent='Consultando Luna Connect…';
     try{
       const {text}=await plugin.sync({interactive});
-      const next=readInbox(text,existing());
+      if(!unlocked()||blocked()||revision!==version){last=0;return}
+      if(!interactive&&!box.value&&!list.childElementCount&&trust.checked){
+        const batchItems=trustedBatch(text,existing());
+        if(batchItems.length){
+          saving=review.disabled=pick.disabled=box.disabled=true;
+          try{
+            await accept(batchItems);
+            try{rememberAccepted(batchItems)}catch{resetTrust()}
+            if(unlocked())toast('Luna Connect · Tareas guardadas: '+batchItems.length);
+          }finally{saving=review.disabled=pick.disabled=box.disabled=false}
+        }
+      }
+      const seen=JSON.parse(localStorage.getItem(history)||'{}');
+      const next=readInbox(text,existing()).filter(t=>!seen['connect-'+t.id]);
       const changed=next.some(t=>!entries.some(x=>x.id===t.id));
       if(interactive)localStorage.setItem(key,'yes');
       entries=next;origin='Luna Connect';
@@ -130,16 +182,16 @@ export function setupConnect({disclosure,existing,accept,open,toast}) {
       if(unlocked()&&changed)toast('Nuevas propuestas en Ajustes › Luna Connect');
       if(unlocked()&&force&&entries.length&&!box.value&&!list.childElementCount)present();
     }catch(e){info.textContent=e.message||'No se pudo consultar la bandeja.'}
-    finally{busy=link.disabled=refresh.disabled=pause.disabled=false}
+    finally{busy=link.disabled=refresh.disabled=pause.disabled=false;trust.disabled=!enabled();trust.checked=enabled()&&localStorage.getItem(consent)==='yes'}
   }
   link.onclick=()=>sync(true,true);refresh.onclick=()=>sync(false,true);
   let receiving=false;
   async function resume(){
-    if(!unlocked()||receiving)return;
+    if(!unlocked()||receiving||busy||blocked())return;
     receiving=true;
     try{
       if(!pendingShare)pendingShare=(await plugin.takeShare()).text||'';
-      if(!unlocked()||saving)return;
+      if(!unlocked()||saving||blocked())return;
       if(pendingShare){
         const text=pendingShare;pendingShare='';
         reviewTransfer(text,existing());
@@ -157,7 +209,7 @@ export function setupConnect({disclosure,existing,accept,open,toast}) {
   window.addEventListener('online',()=>{last=0;resume()});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(resume,650)});
   section.addEventListener('toggle',()=>{if(section.open&&enabled())resume()});
-  return ()=>{ready=true;resume()};
+  return Object.assign(()=>{ready=true;resume()},{revoke,isSaving:()=>saving});
 }
 
 export function available(tasks,existing,now=new Date()){

@@ -12,6 +12,7 @@ export function personSearchTags(person) {
 
 export function enrichPerson(person) {
   const normalized={relationship:'',phone:'',email:'',aliases:'',birthday:'',address:'',company:'',notes:'',color:'#6750a4',...person};
+  if(typeof normalized.color!=='string'||!/^#[0-9a-f]{6}$/i.test(normalized.color))normalized.color='#6750a4';
   normalized.searchTags=personSearchTags(normalized);
   return normalized;
 }

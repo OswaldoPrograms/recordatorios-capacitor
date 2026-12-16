@@ -59,3 +59,28 @@ test('migra y guarda en SQLite mediante lotes transaccionales',async()=>{
   assert.equal(batches.at(-1).transaction,true);
   assert.equal(JSON.parse(local.getItem('tasks'))[0].id,'t2');
 });
+
+test('restaura agenda y preferencias en una transacción y no cambia la copia si falla SQLite',async()=>{
+  const local=memoryStorage({tasks:'[]'}),sets=[];
+  const plugin={
+    async createConnection(){},async open(){},async execute(){},async query(){return {values:[]}},
+    async executeSet(opts){sets.push(opts);if(sets.length===3)throw Error('sin espacio')}
+  };
+  const storage=await createAppStorage(keys,{localStorage:local,Capacitor:{isNativePlatform:()=>true,Plugins:{CapacitorSQLite:plugin}}});
+  const next={tasks:[{id:'1'}],people:[],notes:[],chat:[],ai:{model:'a'},preferences:{voiceMode:'base'},theme:'dark'};
+  await storage.restoreSnapshot(next);
+  assert.equal(sets.length,2);
+  assert.equal(sets[1].transaction,true);
+  assert.equal(sets[1].set.filter(x=>x.statement.startsWith('DELETE FROM')).length,4);
+  await assert.rejects(storage.restoreSnapshot({...next,tasks:[]}),/sin espacio/);
+  assert.deepEqual(JSON.parse(local.getItem('tasks')),next.tasks);
+  assert.equal(local.getItem('recordatorios.theme'),'dark');
+});
+
+test('recupera los datos web anteriores si falla una escritura durante la restauración',async()=>{
+  const local=memoryStorage({tasks:'[1]',people:'[2]'}),set=local.setItem;
+  local.setItem=(k,v)=>{if(k==='notes')throw Error('cuota');set(k,v)};
+  await assert.rejects(createWebStorage(keys,local).restoreSnapshot({tasks:[],people:[]}),/cuota/);
+  assert.equal(local.getItem('tasks'),'[1]');
+  assert.equal(local.getItem('people'),'[2]');
+});

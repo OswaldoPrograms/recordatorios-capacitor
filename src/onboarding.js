@@ -3,99 +3,150 @@ import { createPreview } from './setup-preview.js';
 const example='Recuérdame revisar la balanza mañana a las 6 de la tarde';
 export const previewFields='<dl class="luna-capture-fields"><div><dt>Recordatorio</dt><dd>—</dd></div><div><dt>Día</dt><dd>—</dd></div><div><dt>Hora</dt><dd>—</dd></div></dl>';
 
+import { MODES } from './voice.js';
+
 export function createOnboarding({loadModel,presets,settings,save}){
   const dialog=document.createElement('dialog');
   dialog.className='luna-onboarding';
   dialog.setAttribute('aria-labelledby','luna-setup-title');
   dialog.innerHTML=`<div class="luna-setup-card">
-    <img src="icons/icon.svg" alt="" width="42" height="42">
-    <h2 id="luna-setup-title">Bienvenido a Luna</h2>
-    <section data-step="choose">
-      <p>¿Cómo quieres usar tu asistente?</p>
-      <button type="button" class="secondary setup-choice" data-next="local"><b>IA local</b><small>Sin internet ni llave.</small></button>
-      <button type="button" class="secondary setup-choice" data-next="external"><b>IA externa</b><small>Con tu proveedor y llave API.</small></button>
+    <header><img src="icons/icon.svg" alt="" width="38" height="38"><b>Luna</b><small data-position></small><button type="button" class="icon-button" aria-label="Cerrar" data-close-setup>×</button></header>
+    <div class="setup-meter" aria-hidden="true"><i></i><i></i><i></i></div>
+    <h2 id="luna-setup-title" tabindex="-1"></h2>
+    <section data-step>
+      <div class="setup-tabs"><button type="button" data-mode="local">Local</button><button type="button" data-mode="external">Externa</button></div>
+      <div data-local>
+        <p>Recordatorios y consultas sin internet.</p>
+        <details><summary>Probar una frase</summary>
+        <label>Tu frase<textarea rows="2" maxlength="500"></textarea></label>
+        <button type="button" class="secondary" data-example>Usar ejemplo</button>
+        <div class="setup-voice"><button type="button" class="secondary" data-mic hidden>Dictar</button><button type="button" class="secondary" data-voice-download hidden>Descargar Tiny</button><small data-voice-status></small></div>
+        <div data-preview>${previewFields}</div></details>
+      </div>
+      <div data-provider hidden>
+        <label>Proveedor<select name="provider"><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="custom">Otro compatible</option></select></label>
+        <label>Modelo<input name="model" autocomplete="off"></label>
+        <label>Llave API<input name="key" type="password" autocomplete="off"></label>
+        <label data-url>URL del servicio<input name="endpoint" type="url"></label>
+      </div>
     </section>
-    <section data-step="local" hidden>
-      <p>Di o escribe qué, cuándo y a qué hora.</p>
-      <button type="button" class="secondary" data-example>Usar un ejemplo</button>
-      <label class="setup-practice">Tu frase<textarea rows="2" maxlength="500" placeholder="Recuérdame…"></textarea></label>
-      <div class="setup-voice"><button type="button" class="secondary" data-mic hidden>Dictar</button><button type="button" class="secondary" data-voice-download hidden>Descargar voz · 32 MB</button><small data-voice-status></small></div>
-      <div data-preview>${previewFields}</div>
-      <small class="setup-hint">Es de prueba. En el chat, tú confirmas antes de guardar.</small>
-      <div class="setup-actions"><button type="button" class="secondary" data-next="choose">Atrás</button><button type="button" class="primary" data-finish>Entrar a Luna</button></div>
+    <section data-step hidden>
+      <label>Modo<select name="voiceMode"><option value="">Configurar después</option>${Object.entries(MODES).map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join('')}</select></label>
+      <div data-api hidden>
+        <label>URL de transcripción<input type="url" name="transcriptionEndpoint"></label>
+        <label>Modelo<input name="transcriptionModel"></label>
+        <label>Llave de transcripción<input name="transcriptionKey" type="password" autocomplete="off"></label>
+      </div>
+      <div data-device hidden><small data-model-info></small><button type="button" class="secondary" data-get></button></div>
     </section>
-    <form data-step="external" hidden>
-      <label>Proveedor<select name="provider"><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="custom">Otro compatible</option></select></label>
-      <label>URL del servicio<input name="endpoint" type="url" required></label>
-      <label>Modelo<input name="model" required></label>
-      <label>Llave API<input name="key" type="password" autocomplete="off" required></label>
-      <div class="setup-actions"><button type="button" class="secondary" data-next="choose">Atrás</button><button class="primary" type="submit">Entrar a Luna</button></div>
-    </form>
-    <p class="form-help" data-error role="status" hidden></p>
+    <section data-step hidden>
+      <label>Tu nombre<input name="ownerName" autocomplete="given-name" maxlength="80"></label>
+      <label>Prioridad<select name="defaultPriority"></select></label>
+      <label>Aviso<select name="defaultReminderMinutes"></select></label>
+      <label>Memoria opcional<textarea name="customMemory" rows="2"></textarea></label>
+    </section>
+    <p class="form-error" data-error role="status" hidden></p>
+    <div class="setup-actions"><button type="button" class="secondary" data-back>Atrás</button><button type="button" class="primary" data-go>Siguiente</button></div>
   </div>`;
   document.body.append(dialog);
-  const $=selector=>dialog.querySelector(selector);
-  const input=$('textarea'), mic=$('[data-mic]'), download=$('[data-voice-download]'), voiceStatus=$('[data-voice-status]');
-  const transcript=document.createElement('small');transcript.hidden=true;transcript.className='capture-transcript';
-  $('[data-preview]').before(transcript);
-  const update=createPreview($('[data-preview]'),{loadModel});
-  const external=$('form');
-  const config=external.elements;
-  const error=$('[data-error]');
-  let busy=false;
-  function show(step){
-    for(const view of dialog.querySelectorAll('[data-step]'))view.hidden=view.dataset.step!==step;
-    $('#luna-setup-title').textContent=({choose:'Bienvenido a Luna',local:'Prueba con Luna',external:'Conecta tu IA'})[step];
-    error.hidden=true;
-    if(step!=='local')onboarding.cancelVoice?.();
-    $(`[data-step="${step}"] button`)?.focus();
+  const $=sel=>dialog.querySelector(sel), all=sel=>[...dialog.querySelectorAll(sel)];
+  const field=name=>$('[name="'+name+'"]'), value=name=>field(name).value.trim();
+  for(const k of ['defaultPriority','defaultReminderMinutes'])field(k).innerHTML=document.getElementById(k).innerHTML;
+  const error=$('[data-error]'),input=$('textarea'),update=createPreview($('[data-preview]'),{loadModel});
+  const back=$('[data-back]'),go=$('[data-go]'),download=$('[data-get]'),modelInfo=$('[data-model-info]');
+  let step=0,mode='local',busy=false,status,transfer;
+  const voice=field('voiceMode');
+  function setMode(next){
+    mode=next;error.hidden=true;
+    for(const b of all('[data-mode]'))b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
+    $('[data-local]').hidden=mode!=='local';$('[data-provider]').hidden=mode==='local';
+    if(mode!=='local')onboarding.cancelVoice?.();
   }
-  const preset=()=>{
-    const defaults=presets[config.provider.value];
-    config.endpoint.value=defaults?.endpoint||'';
-    config.model.value=defaults?.model||'';
+  function show(n){
+    step=n;error.hidden=true;
+    if(n!==0)onboarding.cancelVoice?.();
+    all('[data-step]').forEach((el,i)=>el.hidden=i!==n);
+    all('.setup-meter i').forEach((el,i)=>el.classList.toggle('done',i<=n));
+    $('[data-position]').textContent=(n+1)+' de 3';
+    $('#luna-setup-title').textContent=['Tu asistente','Dictado de voz','Tus preferencias'][n];
+    back.hidden=!n;go.textContent=n===2?'Entrar a Luna':'Siguiente';
+    dialog.scrollTop=0;$('#luna-setup-title').focus({preventScroll:true});
+  }
+  function model(){
+    const models=status?.models||[];
+    if(voice.value==='auto')return models.find(m=>m.installed&&m.fits)||models.find(m=>m.id==='tiny');
+    return models.find(m=>m.id===voice.value);
+  }
+  function drawVoice(){
+    const local=!!voice.value&&voice.value!=='api',m=model();
+    $('[data-api]').hidden=voice.value!=='api';$('[data-device]').hidden=!local;
+    for(const opt of voice.options)opt.disabled=!!opt.value&&opt.value!=='api'&&!status?.available;
+    if(!local)return;
+    modelInfo.textContent=!m?'Modelo no disponible.':m.installed?(m.fits?'Modelo instalado':'Memoria insuficiente'):'Puedes descargarlo ahora o en Ajustes.';
+    download.hidden=!m||m.installed;
+    download.disabled=!!transfer&&transfer!==m?.id;
+    if(m)download.textContent=transfer===m.id?'Cancelar descarga':'Descargar '+m.id+' · '+Math.ceil(m.bytes/1e6)+' MB';
+  }
+  voice.onchange=()=>{error.hidden=true;drawVoice()};
+  download.onclick=()=>{const m=model();if(m&&!m.installed)onboarding.getModel?.(m.id,{status:t=>modelInfo.textContent=t})};
+  field('provider').onchange=()=>{
+    const preset=presets[value('provider')];
+    field('endpoint').value=preset?.endpoint||'';field('model').value=preset?.model||'';
+    field('key').value='';$('[data-url]').hidden=!!preset;
   };
-  config.provider.onchange=preset;
-  for(const button of dialog.querySelectorAll('[data-next]'))button.onclick=()=>show(button.dataset.next);
+  for(const b of all('[data-mode]'))b.onclick=()=>setMode(b.dataset.mode);
   input.oninput=()=>update(input.value);
-  $('[data-example]').onclick=()=>{onboarding.cancelVoice?.();input.value=example;update(example);};
-  async function finish(mode,values){
-    if(busy)return;
-    busy=true;
-    error.hidden=true;
-    const actions=[...dialog.querySelectorAll('button:not([data-mic])')];
-    actions.forEach(button=>button.disabled=true);
-    onboarding.cancelVoice?.();
-    try{await save(mode,values);dialog.close();}
-    catch(problem){error.textContent=problem.message||'No pude guardar la configuración.';error.hidden=false;}
-    finally{busy=false;actions.forEach(button=>button.disabled=false);}
+  $('[data-example]').onclick=()=>{onboarding.cancelVoice?.();input.value=example;update(example)};
+  $('[data-close-setup]').onclick=()=>{if(!busy)dialog.close()};
+  back.onclick=()=>show(step-1);
+  function check(service,model,key){
+    if(!value(model)||!value(key))throw Error('Completa el modelo y la llave.');
+    let url;
+    try{url=new URL(value(service))}catch{}
+    if(url?.protocol!=='https:'||url.username||url.password)throw Error('Revisa la URL HTTPS del servicio.');
   }
-  $('[data-finish]').onclick=()=>finish('local');
-  external.onsubmit=event=>{
-    event.preventDefault();
-    const values=Object.fromEntries([...new FormData(external)].map(([key,value])=>[key,value.trim()]));
-    if(!values.key||!values.model){error.textContent='Escribe el modelo y la llave API.';error.hidden=false;return;}
-    finish('external',values);
+  go.onclick=async()=>{
+    if(busy)return;
+    try{
+      if(step===0&&mode==='external')check('endpoint','model','key');
+      if(step===1&&voice.value==='api')check('transcriptionEndpoint','transcriptionModel','transcriptionKey');
+      if(step<2){show(step+1);return}
+      busy=go.disabled=back.disabled=true;
+      const fields=names=>Object.fromEntries(names.map(k=>[k,value(k)]));
+      const ai={ownerName:value('ownerName')};
+      if(mode==='external')Object.assign(ai,fields(['provider','endpoint','model','key']));
+      if(voice.value==='api')Object.assign(ai,fields(['transcriptionEndpoint','transcriptionModel','transcriptionKey']));
+      const prefs={assistantMode:mode,setupComplete:true,defaultPriority:value('defaultPriority'),
+        defaultReminderMinutes:Number(value('defaultReminderMinutes')),customMemory:value('customMemory')};
+      if(voice.value)prefs.voiceMode=voice.value;
+      else if(!settings().preferences.voiceMode&&!settings().ai.transcriptionKey&&status?.available)prefs.voiceMode='auto';
+      await save(ai,prefs);dialog.close();
+    }catch(e){error.hidden=false;error.textContent=e.message||'No se pudo guardar.'}
+    finally{busy=go.disabled=back.disabled=false}
   };
-  dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-  dialog.addEventListener('close',()=>{onboarding.cancelVoice?.();config.key.value='';input.value='';update('');});
+  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+  dialog.addEventListener('close',()=>{onboarding.cancelVoice?.();for(const k of ['key','transcriptionKey'])field(k).value='';input.value='';update('')});
   const onboarding={
-    practice:{mic,input,download,status:text=>{voiceStatus.textContent=text;},partial:text=>{
-      transcript.hidden=!text;transcript.textContent=text?`Borrador de voz: ${text}`:'';update(text||input.value);
-    }},
+    practice:{mic:$('[data-mic]'),input,download:$('[data-voice-download]'),status:t=>$('[data-voice-status]').textContent=t,
+      partial:t=>update(t||input.value),models:(s,t)=>{status=s;transfer=t;drawVoice()},
+      progress:(id,text)=>{if(model()?.id===id)modelInfo.textContent=text}},
     open(){
       if(dialog.open)return;
-      const ai=settings();
-      config.provider.value=ai.provider||'openrouter';
-      if(!config.provider.value)config.provider.value='custom';
-      preset();
-      config.endpoint.value=ai.endpoint||config.endpoint.value;
-      config.model.value=ai.model||config.model.value;
-      config.key.value=ai.key||'';
-      dialog.showModal();
-      show('choose');
+      const {ai,preferences:p}=settings();
+      const provider=ai.provider||'openrouter',def=presets[provider];
+      field('provider').value=def?provider:'custom';
+      field('endpoint').value=ai.endpoint||def?.endpoint||'';
+      $('[data-url]').hidden=!!def&&value('endpoint')===def.endpoint;
+      field('model').value=ai.model||def?.model||'';
+      for(const k of ['key','ownerName','transcriptionKey'])field(k).value=ai[k]||'';
+      field('transcriptionEndpoint').value=ai.transcriptionEndpoint||'https://api.openai.com/v1/audio/transcriptions';
+      field('transcriptionModel').value=ai.transcriptionModel||'whisper-1';
+      for(const k of ['defaultPriority','defaultReminderMinutes','customMemory'])field(k).value=p[k]??'';
+      voice.value=p.voiceMode||(ai.transcriptionKey?'api':'');
+      setMode(p.assistantMode==='external'||(!p.assistantMode&&ai.key)?'external':'local');
+      drawVoice();dialog.showModal();show(0);
     },
-    close(){if(dialog.open)dialog.close();}
+    close(){if(dialog.open)dialog.close()}
   };
   return onboarding;
 }
