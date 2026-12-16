@@ -9,7 +9,7 @@ const el = (tag,text) => Object.assign(document.createElement(tag),{textContent:
 const button = (label,action) => Object.assign(el('button',label),{type:'button',className:'secondary',onclick:action});
 const mb = bytes => (bytes/1e6).toLocaleString('es-MX',{maximumFractionDigits:1})+' MB';
 
-export function setupVoiceUi({form, mic, input, storage, preferences, saveMode, apiSettings, permitMic, icon, toast, practice, partial=()=>{}}){
+export function setupVoiceUi({languageBusy=()=>false,form, mic, input, storage, preferences, saveMode, apiSettings, permitMic, icon, toast, practice, partial=()=>{}}){
   const cap=globalThis.Capacitor;
   const android=cap?.getPlatform?.()==='android';
   const native=android ? cap.Plugins?.LocalVoice : null;
@@ -104,6 +104,7 @@ export function setupVoiceUi({form, mic, input, storage, preferences, saveMode, 
   }
   async function runBenchmark(){
     if(testing){stopTest=true;await native.cancel();return;}
+    if(languageBusy())return toast('Termina la consulta local primero.');
     if(session || transfer)return;
     await refresh();
     if(testing || session || transfer)return;
@@ -259,6 +260,7 @@ export function setupVoiceUi({form, mic, input, storage, preferences, saveMode, 
   async function toggle(target){
     if(session?.phase==='recording'&&session.target===target){session.phase='stopping';session.recorder.stop();return;}
     if(session){cancel(session);return;}
+    if(languageBusy())return toast('Termina la consulta local primero.');
     if(testing){toast('Cancela la prueba de rendimiento antes de dictar.');return;}
     const mode=target===practice?'auto':currentMode();
     const job=session={controller:new AbortController(),chunks:[],phase:'permission',mode,target};
@@ -307,7 +309,7 @@ export function setupVoiceUi({form, mic, input, storage, preferences, saveMode, 
   };
   draw();
   return {
-    refresh, draw, manageModel,
+    refresh, draw, manageModel, busy:()=>!!session||testing,
     restoreBenchmarks(saved){measurements=saved || {};draw();},
     cancel(target){if(session&&(!target||session.target===target))cancel(session);}
   };

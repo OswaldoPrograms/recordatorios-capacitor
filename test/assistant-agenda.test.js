@@ -15,12 +15,12 @@ import { latestChoiceContext, latestReferenceFocus, makeReferenceFocus } from '.
 // Run the production tool definitions and chat loop without the Android DOM or a live AI provider.
 const source=readFileSync(new URL('../src/app.js',import.meta.url),'utf8');
 const agentSource=source.slice(source.indexOf('const tools=['),source.indexOf('function addMessage('));
-function harness(replies) {
+function harness(replies,languageUi={interpret:async()=>null}) {
   const state={tasks:[],notes:[],people:[{id:'a',name:'Ana Pérez'},{id:'b',name:'Ana Díaz'}],chat:[],
     ai:{key:'test',model:'test',endpoint:'https://example.invalid'},preferences:{}};
   const requests=[],writes=[],alarms=[];
   const {agent,getLocalTurn}=runInNewContext(agentSource+'\n({agent,getLocalTurn})',{
-    ...drafts,...reminders,...assistantView,...repliesText,publicNote,searchNotes,state,localDraftControl,planLocalTurn,describeMessageTime,latestChoiceContext,latestReferenceFocus,makeReferenceFocus,historyTimeReferences,
+    languageUi,...drafts,...reminders,...assistantView,...repliesText,publicNote,searchNotes,state,localDraftControl,planLocalTurn,describeMessageTime,latestChoiceContext,latestReferenceFocus,makeReferenceFocus,historyTimeReferences,
     fetch:async(_url,opts)=>{
       requests.push(JSON.parse(opts.body));
       assert.ok(replies.length,'El proveedor recibió una llamada inesperada.');
@@ -516,5 +516,28 @@ test('el chat responde con contexto, sin afirmar que guardó un borrador',async(
   assert.doesNotMatch(ready,/guardé|agendé/i);
   assert.ok(!app.writes.includes('agenda'));
   assert.match(await chat('Guardar'),/^Agendé «revisar la balanza» para mañana a las 20:00\.$/);
+  assert.equal(app.requests.length,0);
+});
+
+test('IA integrada: la propuesta local pasa por borrador, sin llamar a la API configurada',async()=>{
+  const {proposal}=await import('../src/language.js');
+  let calls=0;
+  const app=harness([],{interpret:async ctx=>{
+    calls++;
+    return proposal(JSON.stringify({accion:'crear',titulo:'revisar la balanza',dia:'mañana',hora:'17:00',persona:'',respuesta:''}),ctx);
+  }});
+  app.state.preferences.assistantMode='local';
+  const when=new Date(2099,11,14,10).toISOString();
+  const answer=await app.sendLocal('Para mañana a las 17:00 recuérdame revisar la balanza',when);
+  assert.equal(calls,1,answer);
+  assert.match(answer,/Guardamos/);
+  assert.equal(app.state.chat[0].localOnly,true);
+  assert.equal(app.state.chat[0].agendaDraft.local,true);
+  assert.equal(app.state.tasks.length,0);
+  await app.sendLocal('Guardar',when);
+  assert.equal(app.state.tasks.length,1);
+  assert.equal(app.state.tasks[0].date,'2099-12-15');
+  assert.equal(app.state.tasks[0].time,'17:00');
+  assert.equal(calls,1);
   assert.equal(app.requests.length,0);
 });

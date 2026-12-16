@@ -164,7 +164,13 @@ function parseTime(input){
   return {times:[`${pad(h%12)}:${pad(minute)}`,`${pad(h%12+12)}:${pad(minute)}`]};
 }
 
-function questionFor(result,reference){
+export function literalTime(text){
+  const input=fold(text.trim());
+  const match=input.match(timeTail);
+  return match && match[1]===input ? parseTime(input) : null;
+}
+
+export function questionFor(result,reference){
   const today=dateLabel(localDateKey(reference));
   if(result.issue==='past')return `Hoy es ${today}; el ${dateLabel(result.date)} ya pasó. ${result.options?.length?`¿Te referías al ${dateLabel(result.options[0])}?`:'¿Qué fecha futura quieres usar?'}`;
   if(result.issue==='weekday')return `¿Te refieres a hoy, ${today}, o al ${dateLabel(result.options[1])}?`;

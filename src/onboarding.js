@@ -16,8 +16,10 @@ export function createOnboarding({presets,settings,save}){
     <section data-step>
       <div class="setup-tabs"><button type="button" data-mode="local">Local</button><button type="button" data-mode="external">Externa</button></div>
       <div data-local>
-        <p>Comandos básicos sin internet.</p>
-        <details><summary>Probar una frase</summary>
+        <label>Modelo sin conexión<select name="languageModel"></select></label>
+        <small data-language-status role="status"></small>
+        <button type="button" class="secondary" data-language-download hidden>Descargar</button>
+        <details><summary>Probar comandos básicos</summary>
         <label>Tu frase<textarea rows="2" maxlength="500"></textarea></label>
         <button type="button" class="secondary" data-example>Usar ejemplo</button>
         <div class="setup-voice"><button type="button" class="secondary" data-mic hidden>Dictar</button><button type="button" class="secondary" data-voice-download hidden>Descargar Tiny</button><small data-voice-status></small></div>
@@ -118,6 +120,7 @@ export function createOnboarding({presets,settings,save}){
       if(voice.value==='api')Object.assign(ai,fields(['transcriptionEndpoint','transcriptionModel','transcriptionKey']));
       const prefs={assistantMode:mode,setupComplete:true,defaultPriority:value('defaultPriority'),
         defaultReminderMinutes:Number(value('defaultReminderMinutes')),customMemory:value('customMemory')};
+      if(mode==='local')prefs.languageModel=value('languageModel')||'auto';
       if(voice.value)prefs.voiceMode=voice.value;
       else if(!settings().preferences.voiceMode&&!settings().ai.transcriptionKey&&status?.available)prefs.voiceMode='auto';
       await save(ai,prefs);dialog.close();
@@ -142,6 +145,8 @@ export function createOnboarding({presets,settings,save}){
       field('transcriptionEndpoint').value=ai.transcriptionEndpoint||'https://api.openai.com/v1/audio/transcriptions';
       field('transcriptionModel').value=ai.transcriptionModel||'whisper-1';
       for(const k of ['defaultPriority','defaultReminderMinutes','customMemory'])field(k).value=p[k]??'';
+      field('languageModel').value=p.languageModel||'auto';
+      field('languageModel').onchange?.();
       voice.value=p.voiceMode||(ai.transcriptionKey?'api':'');
       setMode(p.assistantMode==='external'||(!p.assistantMode&&ai.key)?'external':'local');
       drawVoice();dialog.showModal();show(0);

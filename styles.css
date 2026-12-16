@@ -369,3 +369,13 @@ dialog::backdrop { background:#1b122b91; }
 .custom-color label{flex:1}
 #personColor{width:50px;height:44px;padding:3px;cursor:pointer}
 #personPreview{font-size:15px;font-weight:700}
+
+.language-panel{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);border-bottom:1px solid var(--border);padding-bottom:16px}
+.language-panel :is(small,p){color:var(--muted);margin:0;overflow-wrap:anywhere}
+.language-panel a{color:var(--primary);font-size:.85rem;justify-self:start}
+.language-row{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;padding:10px 0;border-top:1px solid var(--border)}
+.language-row b{font-size:.9rem;line-height:1.35}
+.language-row .secondary{grid-row:1/3;grid-column:2;padding:8px 10px;font-size:.85rem;min-height:44px}
+.language-row progress{grid-column:1/-1;width:100%;accent-color:var(--primary)}
+.language-stop{align-self:center;margin:4px auto;min-height:40px}
+.language-stop[hidden],.language-panel [hidden]{display:none!important}

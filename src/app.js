@@ -1,3 +1,4 @@
+import {setupLanguage} from './language-ui.js';
 import { setupConnect } from './connect.js';
 import { filterReminders, getSummary, isCalendarDate, localDateKey, nextOccurrence, searchReminders, toDateTime, validateReminder } from './reminders.js';
 import { createAppStorage } from './storage.js';
@@ -108,13 +109,13 @@ $('#calendarGrid').onclick=e=>{const b=e.target.closest('[data-date]');if(b){sta
 const presets={openrouter:{endpoint:'https://openrouter.ai/api/v1/chat/completions',model:'openai/gpt-oss-20b:free'},openai:{endpoint:'https://api.openai.com/v1/chat/completions',model:'gpt-5-mini'}};
 const personRules=()=>`\\nNo recibes una lista completa de las personas guardadas. Cuando el usuario mencione una persona, una relación como mi hermano o mi contadora, un apodo, teléfono, empresa o cualquier dato personal, usa buscar_personas con las mismas palabras naturales antes de concluir si existe o antes de consultar, asignar o modificar sus datos. La búsqueda se realiza localmente y solo devuelve coincidencias. Si no encuentras a la persona para una nueva tarea o edición, conserva la referencia original y deja que la herramienta determine si necesita un borrador. No registres personas automáticamente como parte de esa acción; registra una persona solo si el usuario lo solicita por separado. Haz una sola pregunta por mensaje. Preferencias permanentes del usuario: prioridad predeterminada ${state.preferences.defaultPriority}; aviso predeterminado ${state.preferences.defaultReminderMinutes} minutos antes. Memoria personalizada: ${state.preferences.customMemory||'ninguna'}. Aplica estas preferencias sin volver a preguntarlas.`;
 function setupChatExtras(){const head=$('#assistantView .page-head');const actions=document.createElement('div');actions.className='head-actions';const status=$('#aiStatus');head.append(actions);actions.append(status);const fresh=document.createElement('button');fresh.id='newChat';fresh.className='secondary';fresh.innerHTML=icon('plus')+' Nuevo chat';actions.append(fresh);const mic=document.createElement('button');mic.id='recordAudio';mic.type='button';mic.className='mic-button';mic.title='Dictar mensaje';mic.setAttribute('aria-label','Dictar mensaje');mic.innerHTML=icon('microphone');$('#chatForm').prepend(mic);const memory=document.createElement('form');memory.id='memorySettings';memory.className='settings-card';memory.innerHTML='<label>Prioridad predeterminada<select id="defaultPriority"><option value="low">Baja</option><option value="medium">Media</option><option value="high">Alta (genera alarma)</option></select></label><label>Aviso predeterminado<select id="defaultReminderMinutes"><option value="0">A la hora indicada</option><option value="5">5 minutos antes</option><option value="10">10 minutos antes</option><option value="15">15 minutos antes</option><option value="30">30 minutos antes</option><option value="60">1 hora antes</option><option value="1440">1 día antes</option></select></label><label>Memoria personalizada<textarea id="customMemory" rows="4"></textarea></label><button class="primary">Guardar memorias</button><p id="memoryResult" class="form-help"></p>';const transcription=document.createElement('form');transcription.id='transcriptionSettings';transcription.className='settings-card';transcription.innerHTML='<label>URL de transcripción<input id="transcriptionEndpoint" type="url"></label><label>Modelo de transcripción<input id="transcriptionModel"></label><label>Llave para transcripción<div class="password-row"><input id="transcriptionKey" type="password" autocomplete="off"><button id="toggleTranscriptionKey" type="button" class="secondary">Mostrar</button></div></label><button class="primary">Guardar transcripción</button><p id="transcriptionResult" class="form-help"></p>';const settings=$('#settingsView');settings.insertBefore(memory,$('#aiSettings'));settings.insertBefore(transcription,$('.backup-card'))}
-function loadAi(){const a=state.ai;$('#aiProvider').value=a.provider||'openrouter';$('#aiEndpoint').value=a.endpoint||presets.openrouter.endpoint;$('#aiModel').value=a.model||presets.openrouter.model;$('#aiKey').value=a.key||'';$('#ownerName').value=a.ownerName||'';$('#transcriptionEndpoint').value=a.transcriptionEndpoint||'https://api.openai.com/v1/audio/transcriptions';$('#transcriptionModel').value=a.transcriptionModel||'whisper-1';$('#transcriptionKey').value=a.transcriptionKey||'';$('#defaultPriority').value=state.preferences.defaultPriority||'medium';$('#defaultReminderMinutes').value=String(state.preferences.defaultReminderMinutes||0);$('#customMemory').value=state.preferences.customMemory||'';voiceUi.draw()}
+function loadAi(){languageUi.refresh();const a=state.ai;$('#aiProvider').value=a.provider||'openrouter';$('#aiEndpoint').value=a.endpoint||presets.openrouter.endpoint;$('#aiModel').value=a.model||presets.openrouter.model;$('#aiKey').value=a.key||'';$('#ownerName').value=a.ownerName||'';$('#transcriptionEndpoint').value=a.transcriptionEndpoint||'https://api.openai.com/v1/audio/transcriptions';$('#transcriptionModel').value=a.transcriptionModel||'whisper-1';$('#transcriptionKey').value=a.transcriptionKey||'';$('#defaultPriority').value=state.preferences.defaultPriority||'medium';$('#defaultReminderMinutes').value=String(state.preferences.defaultReminderMinutes||0);$('#customMemory').value=state.preferences.customMemory||'';voiceUi.draw()}
 function collectAiSettings(){return{provider:$('#aiProvider').value,endpoint:$('#aiEndpoint').value.trim(),model:$('#aiModel').value.trim(),key:$('#aiKey').value.trim(),ownerName:$('#ownerName').value.trim(),transcriptionEndpoint:$('#transcriptionEndpoint').value.trim(),transcriptionModel:$('#transcriptionModel').value.trim(),transcriptionKey:$('#transcriptionKey').value.trim()}}
 setupChatExtras();
 function setupSecurityUi(){const card=document.createElement('section');card.className='settings-card security-card';card.innerHTML='<div><p class="eyebrow">SEGURIDAD</p><h2>Bloqueo de la aplicación</h2><p>Usa el bloqueo de tu teléfono.</p></div><div class="security-row"><div><b id="lockStatus">Disponible en la aplicación Android</b></div><button id="toggleAppLock" type="button" class="primary">Activar bloqueo</button></div><p id="securityResult" class="form-help" aria-live="polite"></p>';$('.backup-card').before(card);const overlay=document.createElement('div');overlay.id='lockOverlay';overlay.className='lock-overlay';overlay.hidden=true;overlay.innerHTML=`<div class="lock-box"><div class="lock-icon">${icon('lock-key','fill')}</div><h2>Luna Agenda está bloqueada</h2><p>Confirma tu identidad para continuar.</p><button id="unlockApp" class="primary">Desbloquear</button></div>`;document.body.append(overlay)}
 setupSecurityUi();
 function disclosure(content,title,description,open=false){const details=document.createElement('details');details.className='settings-disclosure';details.open=open;const summary=document.createElement('summary');summary.innerHTML=`<span><b>${title}</b><small>${description}</small></span><i>⌄</i>`;const body=document.createElement('div');body.className='disclosure-content';content.before(details);details.append(summary,body);body.append(content);return details}
-function setupSettingsLayout(){const appearance=$('.appearance-card'),memory=$('#memorySettings'),ai=$('#aiSettings'),transcription=$('#transcriptionSettings'),security=$('.security-card'),backup=$('.backup-card');disclosure(appearance,'Apariencia','Claro o negro AMOLED');disclosure(memory,'Memorias y valores predeterminados','Prioridad, avisos y memoria');disclosure(ai,'Asistente de IA','Proveedor, modelo y llave principal');disclosure(transcription,'Transcripción de voz','Servicio, modelo y llave de audio');const quick=document.createElement('section');quick.className='settings-card quick-config-card';quick.innerHTML='<p class="security-warning"><b>Archivo privado de configuración</b><br>Contiene tus llaves. No lo compartas.</p><div class="backup-actions"><button id="exportAiConfig" type="button" class="primary">Exportar configuración</button><button id="importAiConfig" type="button" class="secondary">Importar configuración</button><input id="aiConfigFile" type="file" accept="application/json,.json" hidden></div><p id="quickConfigResult" class="form-help"></p>';security.before(quick);disclosure(quick,'Configuración rápida','Exporta o importa llaves y preferencias');disclosure(security,'Seguridad','Bloqueo y protección del dispositivo');disclosure(backup,'Respaldos','Drive, exportación y restauración de datos')}
+function setupSettingsLayout(){const appearance=$('.appearance-card'),memory=$('#memorySettings'),ai=$('#aiSettings'),transcription=$('#transcriptionSettings'),security=$('.security-card'),backup=$('.backup-card');disclosure(appearance,'Apariencia','Claro o negro AMOLED');disclosure(memory,'Memorias y valores predeterminados','Prioridad, avisos y memoria');disclosure(ai,'Asistente de IA','Modelos locales y proveedor externo');disclosure(transcription,'Transcripción de voz','Servicio, modelo y llave de audio');const quick=document.createElement('section');quick.className='settings-card quick-config-card';quick.innerHTML='<p class="security-warning"><b>Archivo privado de configuración</b><br>Contiene tus llaves. No lo compartas.</p><div class="backup-actions"><button id="exportAiConfig" type="button" class="primary">Exportar configuración</button><button id="importAiConfig" type="button" class="secondary">Importar configuración</button><input id="aiConfigFile" type="file" accept="application/json,.json" hidden></div><p id="quickConfigResult" class="form-help"></p>';security.before(quick);disclosure(quick,'Configuración rápida','Exporta o importa llaves y preferencias');disclosure(security,'Seguridad','Bloqueo y protección del dispositivo');disclosure(backup,'Respaldos','Drive, exportación y restauración de datos')}
 let restoring=false,changingSettings=false,driveBusy=false;
 const drivePaused=()=>localStorage.getItem('luna.drive.paused')==='yes';
 function pauseDrive(){clearTimeout(scheduleCloudBackup.timer);localStorage.setItem('luna.drive.paused','yes')}
@@ -127,7 +128,7 @@ const resumeConnect=setupConnect({disclosure,toast,blocked:()=>restoring||changi
   for(const item of items)await notify(item);
 }});
 setupSettingsLayout();
-function updateAiStatus(){const remote=useExternalAssistant(state.preferences,state.ai) && navigator.onLine;$('#aiStatus').textContent=remote?(state.preferences.assistantMode==='external'?'IA externa':'Local + IA en línea'):'Asistente local';$('#aiStatus').classList.add('ready')}
+function updateAiStatus(){const remote=useExternalAssistant(state.preferences,state.ai) && navigator.onLine;$('#aiStatus').textContent=remote?(state.preferences.assistantMode==='external'?'IA externa':'Local + IA en línea'):languageUi.name();$('#aiStatus').classList.add('ready')}
 async function commitSettings(ai,prefs){
   if(changingSettings||restoring||!$('#lockOverlay').hidden)throw Error('Espera a que termine la operación actual.');
   changingSettings=true;
@@ -282,9 +283,13 @@ async function getLocalTurn(message,{online=false}={}){
   if(Object.hasOwn(message,'agendaDraft') || message.draftReply)return {kind:'control'};
   const draft=latestAgendaDraftEntry(state.chat,message.id)?.draft;
   if(localDraftControl(message.content,draft))return {kind:'control'};
-  if(online&&state.preferences.assistantMode==='external'&&state.ai.key&&!draft?.local)return null;
+  if(!message.localOnly&&online&&state.preferences.assistantMode==='external'&&state.ai.key&&!draft?.local)return null;
   try{
-    return planLocalTurn(message.content,{draft,tasks:state.tasks,notes:state.notes,people:state.people,reference:messageReference(message),choices:latestChoiceContext(state.chat,message.id),focus:latestReferenceFocus(state.chat,message.id)});
+    const base=planLocalTurn(message.content,{draft,tasks:state.tasks,notes:state.notes,people:state.people,reference:messageReference(message),choices:latestChoiceContext(state.chat,message.id),focus:latestReferenceFocus(state.chat,message.id)});
+    // Explicit controls, verified calendar matches and contextual replies take precedence.
+    if(base||state.preferences.assistantMode!=='local'&&!message.localOnly||draft&&!draft.local)return base;
+    message.localOnly=true;
+    return await languageUi.interpret({message,draft,people:state.people,tasks:state.tasks,base});
   }catch(error){console.warn('No se pudo interpretar la solicitud local.', error);return null}
 }
 
@@ -317,7 +322,7 @@ async function respondLocally(plan,message,draft){
     return plan.remainingChoices?.length ? answer+'\n\nCuando terminemos, puedes decirme «la otra» para preparar el siguiente recordatorio.' : answer;
   }
   if(plan.kind==='tasks'){
-    const results=searchReminders(state.tasks,plan.args);
+    const results=searchReminders(state.tasks,plan.args).filter(t=>!plan.args.personId||t.personId===plan.args.personId);
     const all=plan.daypart?results.filter(task=>task.time>=plan.daypart[0]&&task.time<plan.daypart[1]):results;
     if(plan.times?.length>1){
       const groups=plan.times.map(time=>{
@@ -650,7 +655,7 @@ function renderChat(){
   scroller.scrollTop=scroller.scrollHeight;
 }
 $('.chat-suggestions').onclick=e=>{const button=e.target.closest('[data-prompt]');if(!button)return;$('#chatInput').value=button.dataset.prompt;$('#chatForm').requestSubmit()};
-$('#newChat').onclick=()=>{if(state.chat.length&&!confirm('¿Iniciar un chat nuevo? Tus tareas, personas y notas no se eliminarán.'))return;voiceUi.cancel();state.chat=[];storage.saveChat([]).catch(console.error);scheduleCloudBackup();$('#chatMessages').replaceChildren();renderChat();toast('Nuevo chat iniciado')};
+$('#newChat').onclick=()=>{if(state.chat.length&&!confirm('¿Iniciar un chat nuevo? Tus tareas, personas y notas no se eliminarán.'))return;languageUi.cancel();voiceUi.cancel();state.chat=[];storage.saveChat([]).catch(console.error);scheduleCloudBackup();$('#chatMessages').replaceChildren();renderChat();toast('Nuevo chat iniciado')};
 $('#mobileNewChat').onclick=()=>$('#newChat').click();
 const onboarding=createOnboarding({presets,settings:()=>state,save:async(ai,prefs)=>{
   await commitSettings({...state.ai,...ai},{...state.preferences,...prefs});
@@ -677,7 +682,7 @@ function showCapture(text=''){
 }
 chatInput.addEventListener('input',()=>showCapture());
 const voiceUi=setupVoiceUi({
-  form:$('#transcriptionSettings'),mic:$('#recordAudio'),input:$('#chatInput'),storage,preferences:()=>state.preferences,
+  languageBusy:()=>languageUi.busy(),form:$('#transcriptionSettings'),mic:$('#recordAudio'),input:$('#chatInput'),storage,preferences:()=>state.preferences,
   saveMode:async voiceMode=>{await commitSettings(state.ai,{...state.preferences,voiceMode});scheduleCloudBackup()},
   apiSettings:()=>({
     key:state.ai.transcriptionKey||'',
@@ -686,6 +691,14 @@ const voiceUi=setupVoiceUi({
   }),
   permitMic:requestMicrophonePermission,icon,toast,practice:onboarding.practice,partial:showCapture
 });
+const languageUi=setupLanguage({
+  form:$('#aiSettings'),wizard:$('.luna-onboarding'),state,toast,isRecording:voiceUi.busy,
+  changed:updateAiStatus,save:async patch=>{
+    await commitSettings(state.ai,{...state.preferences,...patch});
+    scheduleCloudBackup();showCapture();processChatQueue().catch(reportChatError);
+  }
+});
+languageUi.refresh();
 document.querySelector('.luna-onboarding').addEventListener('close',()=>resumeConnect());
 onboarding.getModel=(id,target)=>voiceUi.manageModel(id,target);
 onboarding.cancelVoice=()=>voiceUi.cancel(onboarding.practice);
@@ -701,6 +714,7 @@ function reportChatError(error){
 }
 async function enqueueChatMessage(content,draftReply){
   const message=queuedMessage(content,undefined,undefined,deviceTimeZone());
+  if(state.preferences.assistantMode==='local'||latestAgendaDraftEntry(state.chat)?.draft.local)message.localOnly=true;
   if(draftReply)message.draftReply=draftReply;
   state.chat.push(message);
   renderChat();
@@ -732,7 +746,7 @@ async function processChatQueue(){
       if(!$('#lockOverlay').hidden)break;
       if(!state.chat.includes(pending))continue;
       const privateDraft=latestAgendaDraftEntry(state.chat,pending.id)?.draft?.local;
-      if(!localPlan && !privateDraft && !navigator.onLine && useExternalAssistant(state.preferences,state.ai)){
+      if(!pending.localOnly && !localPlan && !privateDraft && !navigator.onLine && useExternalAssistant(state.preferences,state.ai)){
         // A remote-only message stays queued, but a self-contained local query can still run.
         for(const candidate of state.chat.slice(state.chat.indexOf(pending)+1)){
           if(candidate.role!=='user' || candidate.status!=='pending')continue;
@@ -746,7 +760,7 @@ async function processChatQueue(){
       }
       if(!$('#lockOverlay').hidden)break;
       if(!state.chat.includes(pending))continue;
-      const useRemote=!localPlan && !privateDraft && useExternalAssistant(state.preferences,state.ai) && navigator.onLine;
+      const useRemote=!pending.localOnly && !localPlan && !privateDraft && useExternalAssistant(state.preferences,state.ai) && navigator.onLine;
       pending.status='sending';
       delete pending.error;
       try{
@@ -826,7 +840,7 @@ async function restoreBackup(file,fromDrive=false){
   const services=!fromDrive&&value.includesSecrets===true&&(data.ai?.key||data.ai?.transcriptionKey)&&confirm('¿Restaurar también las llaves y modelos de este archivo privado?');
   const ai=services?importServices(data.ai):state.ai;
   const preferences={...state.preferences};
-  for(const k of ['defaultPriority','defaultReminderMinutes','customMemory',...(services?['assistantMode','voiceMode','setupComplete']:[])])
+  for(const k of ['defaultPriority','defaultReminderMinutes','customMemory',...(services?['assistantMode','languageModel','voiceMode','setupComplete']:[])])
     if(data.preferences?.[k]!=null)preferences[k]=data.preferences[k];
   const next={tasks:data.tasks.map(x=>({...x,tags:Array.isArray(x.tags)?x.tags:[],personId:x.personId||'',reminderMinutes:Number(x.reminderMinutes||0)})),
     people:data.people.map(enrichPerson),notes:data.notes,chat:normalizeChat(data.chat),ai,preferences};
@@ -838,7 +852,7 @@ async function restoreBackup(file,fromDrive=false){
   const main=document.querySelector('main');
   if(main)main.inert=true;
   try{
-    pauseDrive();resumeConnect.revoke?.();voiceUi.cancel();
+    pauseDrive();resumeConnect.revoke?.();voiceUi.cancel();languageUi.cancel();
     let copied;
     try{
       if(plugin&&services)await vaultWrite(ai);
@@ -888,7 +902,7 @@ $('#connectDrive').onclick=async()=>{const plugin=backupStorage();if(!plugin)ret
 $('#backupDriveNow').onclick=async()=>{try{await writeDriveBackup(true)}catch(error){const message=error.message||'No se pudo guardar el respaldo.';$('#driveStatus').textContent=message;$('#backupResult').textContent=message;toast(message)}};
 $('#restoreDrive').onclick=async()=>{if(restoring||driveBusy)return toast('Espera a que termine el respaldo.');try{driveBusy=true;let result;try{result=await backupStorage().read()}finally{driveBusy=false}await restoreBackup({text:()=>result.content},true)}catch(error){$('#backupResult').textContent=error.message||'No se pudo restaurar desde Drive.';toast('No se pudo restaurar')}};
 $('#disconnectDrive').onclick=async()=>{if(!confirm('¿Desconectar la carpeta? El archivo que ya está en Drive no se eliminará.'))return;if(driveBusy||restoring)return;driveBusy=true;try{pauseDrive();await backupStorage().disconnect();await updateDriveStatus();toast('Carpeta desconectada')}finally{driveBusy=false}};
-$('#deleteAllData').onclick=async()=>{if(!confirm('¿Borrar todas las tareas, personas, notas, chats, preferencias y llaves de este dispositivo? Esta acción no se puede deshacer.'))return;if(driveBusy||restoring||changingSettings||processingChatQueue||resumeConnect.isSaving?.())return toast('Espera a que termine la operación actual.');pauseDrive();restoring=true;for(const task of state.tasks)await cancel(task);resumeConnect.revoke?.();localStorage.removeItem("connect.sync.enabled");localStorage.removeItem("connect.accepted.v1");await storage.clearAll();const plugin=secureVault();if(plugin)await plugin.store({apiKey:'',transcriptionKey:''});location.reload()};
+$('#deleteAllData').onclick=async()=>{if(!confirm('¿Borrar todas las tareas, personas, notas, chats, preferencias y llaves de este dispositivo? Esta acción no se puede deshacer.'))return;if(driveBusy||restoring||changingSettings||processingChatQueue||resumeConnect.isSaving?.())return toast('Espera a que termine la operación actual.');pauseDrive();restoring=true;for(const task of state.tasks)await cancel(task);resumeConnect.revoke?.();localStorage.removeItem("connect.sync.enabled");localStorage.removeItem("connect.accepted.v1");localStorage.removeItem('luna.language.scores.v1');await storage.clearAll();const plugin=secureVault();if(plugin)await plugin.store({apiKey:'',transcriptionKey:''});location.reload()};
 let nativeStatusBar;
 async function updateSystemBar(){if(!globalThis.Capacitor?.isNativePlatform?.())return;try{nativeStatusBar ||=globalThis.Capacitor?.Plugins?.StatusBar||(await import('@capacitor/status-bar')).StatusBar;const dark=document.documentElement.classList.contains('dark');await nativeStatusBar.setOverlaysWebView({overlay:true});await nativeStatusBar.setStyle({style:dark?'DARK':'LIGHT'});await nativeStatusBar.show()}catch(e){console.warn('No se pudo configurar la barra del sistema',e)}}
 async function initMobileUi(){let maximumHeight=Math.max(window.innerHeight,window.visualViewport?.height||0);const updateViewport=()=>{const visible=Math.round(window.visualViewport?.height||window.innerHeight);maximumHeight=Math.max(maximumHeight,window.innerHeight,visible);document.documentElement.style.setProperty('--visible-height',`${visible}px`);document.body.classList.toggle('keyboard-open',maximumHeight-visible>140);requestAnimationFrame(()=>{$('#chatMessages').scrollTop=$('#chatMessages').scrollHeight})};updateViewport();window.visualViewport?.addEventListener('resize',updateViewport);window.visualViewport?.addEventListener('scroll',updateViewport);window.addEventListener('orientationchange',()=>{maximumHeight=0;setTimeout(updateViewport,250)});if(!globalThis.Capacitor?.isNativePlatform?.())return;document.body.classList.add('native-platform');await updateSystemBar()}
